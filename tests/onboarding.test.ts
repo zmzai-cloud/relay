@@ -17,6 +17,7 @@ import {classifyUpstreamError} from "@/providers/channels/upstream-errors";
 import {ModelProbeModel} from "@/providers/database/mongodb/models/model-probe";
 import {AdminAuditModel} from "@/providers/database/mongodb/models/admin-audit";
 import {ModelPriceModel} from "@/providers/database/mongodb/models/model-price";
+import {getPublicModels} from "@/providers/catalog/public-models";
 const admin=new mongoose.Types.ObjectId().toString();
 let port:number;
 let dir:string;
@@ -38,6 +39,43 @@ beforeAll(async()=>{
 afterAll(async()=>{await mongoose.disconnect();if(mongoProcess && mongoProcess.exitCode===null){const done=once(mongoProcess,"exit");mongoProcess.kill("SIGTERM");await done}rmSync(dir,{recursive:true,force:true})},30000);
 beforeEach(async()=>{for(const collection of Object.values(mongoose.connection.collections)) await collection.deleteMany({})});
 describe("isolated onboarding",()=>{
+ it("keeps the public catalog, live mappings and callability unchanged when saving an incomplete draft",async()=>{
+  await ModelPriceModel.create({model:"live",...price,enabled:true,publicVisible:true});
+  const channel=await ChannelModel.create({name:"live",baseUrl:"https://example.com/v1",apiKey:"secret",models:[{public:"live",upstream:"live-up"}],enabled:true});
+  const beforeCatalog=await getPublicModels(),beforeChannel=await ChannelModel.findById(channel._id).lean(),beforePrice=await ModelPriceModel.findOne({model:"live"}).lean();
+  await saveDraft(admin,{channel:{kind:"existing",id:String(channel._id)},models:[{...model,price:{...price,inputPricePer1kMicros:null,outputPricePer1kMicros:null}}]});
+  expect(await getPublicModels()).toEqual(beforeCatalog);
+  expect(await ChannelModel.findById(channel._id).lean()).toEqual(beforeChannel);
+  expect(await ModelPriceModel.findOne({model:"live"}).lean()).toEqual(beforePrice);
+  expect(await ModelPriceModel.findOne({model:"new-model",enabled:true}).lean()).toBeNull();
+ });
+ it("requires explicit selection of an existing model when its public name already exists",async()=>{
+  await ModelPriceModel.create({model:"new-model",...price,enabled:true,publicVisible:false});
+  await expect(saveDraft(admin,draft())).rejects.toThrow(/模型.*重新选择/);
+  const selected=await saveDraft(admin,{...draft(),models:[{...model,mode:"existing"}]});
+  expect((await getDraft(admin,selected.id)).payload.models).toHaveLength(1);
+  const renamed=await saveDraft(admin,{...draft(),channel:{...draft().channel,name:"another"},models:[{...model,publicModel:"renamed"}]});
+  expect((await getDraft(admin,renamed.id)).payload.models).toHaveLength(1);
+ });
+ it("preserves concurrent model price changes and keeps the draft on publication conflict",async()=>{
+  await ModelPriceModel.create({model:"existing",...price,enabled:true,publicVisible:false});
+  const c=await ChannelModel.create({name:"channel",baseUrl:"https://example.com/v1",apiKey:"secret",models:[],enabled:true});
+  const d=await saveDraft(admin,{channel:{kind:"existing",id:String(c._id)},models:[{...model,publicModel:"existing",mode:"existing"}]});
+  await ModelPriceModel.updateOne({model:"existing"},{$set:{inputPricePer1kMicros:321,updatedAt:new Date(Date.now()+1000)}},{timestamps:false});
+  await expect(publishDraft(admin,d.id,d.revision,true)).rejects.toThrow(/模型配置已变更/);
+  expect((await ModelPriceModel.findOne({model:"existing"}).lean())?.inputPricePer1kMicros).toBe(321);
+  expect((await ChannelModel.findById(c._id).lean())?.models).toHaveLength(0);
+  expect((await getDraft(admin,d.id)).published).toBe(false);
+ });
+ it("preserves an omitted saved key without returning or auditing it",async()=>{
+  const d=await saveDraft(admin,draft());const input=draft();input.channel.apiKey="";
+  const updated=await updateDraft(admin,d.id,d.revision,input);
+  expect(JSON.stringify(await getDraft(admin,d.id))).not.toContain("secret");
+  await testDraftModel(admin,d.id,updated.revision,"new-model");
+  await publishDraft(admin,d.id,updated.revision,false);
+  expect(JSON.stringify(await AdminAuditModel.find().lean())).not.toContain("secret");
+  expect((await ChannelModel.findOne({name:"example"}).select("+apiKey").lean())?.apiKey).toBe("secret");
+ });
  it("saves a draft without creating live models or channels; publishes only after confirmation",async()=>{const d=await saveDraft(admin,draft());expect(await ChannelModel.countDocuments()).toBe(0);expect(await ModelPriceModel.countDocuments()).toBe(0);await expect(publishDraft(admin,d.id,d.revision,false)).rejects.toThrow(/测试/);await publishDraft(admin,d.id,d.revision,true);expect(await ChannelModel.countDocuments()).toBe(1);expect(await ModelPriceModel.countDocuments({model:"new-model"})).toBe(1);await expect(publishDraft(admin,d.id,d.revision,true)).rejects.toThrow();});
  it("adds a mapping without changing an existing model's pricing or availability",async()=>{await ModelPriceModel.create({model:"existing",...price,enabled:true,publicVisible:false});const c=await ChannelModel.create({name:"existing",baseUrl:"https://example.com/v1",apiKey:"secret",models:[{public:"old-model",upstream:"old"}],enabled:true});const d=await saveDraft(admin,{channel:{kind:"existing",id:String(c._id)},models:[{...model,publicModel:"existing",mode:"existing"}]});await publishDraft(admin,d.id,d.revision,true);const p=await ModelPriceModel.findOne({model:"existing"}).lean();expect(p?.publicVisible).toBe(false);expect(p?.inputPricePer1kMicros).toBe(100);expect((await ChannelModel.findById(c._id).lean())?.models).toHaveLength(2);});
  it("rejects concurrent changes and preserves the draft",async()=>{const c=await ChannelModel.create({name:"existing",baseUrl:"https://example.com/v1",apiKey:"secret",models:[],enabled:true});const d=await saveDraft(admin,{channel:{kind:"existing",id:String(c._id)},models:[model]});await ChannelModel.findByIdAndUpdate(c._id,{$set:{priority:99}});await expect(publishDraft(admin,d.id,d.revision,true)).rejects.toThrow(/变更/);expect(await ModelPriceModel.countDocuments()).toBe(0);});

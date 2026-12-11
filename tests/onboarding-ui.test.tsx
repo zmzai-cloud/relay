@@ -78,3 +78,22 @@ describe("draft workflow",()=>{
   await screen.findByText("已载入草稿");expect((screen.getByLabelText("上游 API Key") as HTMLInputElement).value).toBe("");
  });
 });
+
+it("treats a restored stale probe as untested and requires explicit confirmation",async()=>{
+ const saved={id:"draft1",revision:1,payload:{channel:{kind:"existing",id:"channel-id"},models:[{publicModel:"stale-model",upstreamModel:"up",mode:"new",price:{inputPricePer1kMicros:1000,outputPricePer1kMicros:2000,cacheReadPricePer1kMicros:0,cacheWritePricePer1kMicros:0,maxInputTokens:1000,maxOutputTokens:100,allowedReasoningEfforts:["low"]},cost:null}]},probes:[{model:"stale-model",ok:true,category:null,stale:true}]};
+ const confirm=vi.fn(()=>false);vi.stubGlobal("confirm",confirm);const fetcher=vi.fn(async(input:string)=>Response.json(input.endsWith("draft1")?{draft:saved}:{drafts:[saved]}));vi.stubGlobal("fetch",fetcher);
+ render(<OnboardingWizard channels={channels} existingModels={existingModels}/>);fireEvent.click(screen.getByRole("button",{name:"添加模型"}));await waitFor(()=>expect(screen.getByLabelText("恢复草稿")).toBeTruthy());fireEvent.change(screen.getByLabelText("恢复草稿"),{target:{value:"draft1"}});
+ await screen.findByText("配置已更改，需重新测试");fireEvent.click(screen.getByRole("button",{name:"确认上线"}));expect(confirm).toHaveBeenCalledWith(expect.stringContaining("stale-model"));expect(fetcher.mock.calls.some(([url])=>url.endsWith("/publish"))).toBe(false);
+ fireEvent.change(screen.getByLabelText("上游模型 ID"),{target:{value:"changed"}});expect(screen.getByText("修改后需重新保存和测试")).toBeTruthy();expect((screen.getByRole("button",{name:"确认上线"}) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("keeps the manual onboarding controls usable at a narrow viewport",async()=>{
+ const width=window.innerWidth;Object.defineProperty(window,"innerWidth",{configurable:true,value:375});
+ try {
+  vi.stubGlobal("fetch",vi.fn(async(input:string)=>input.endsWith("/models")?Response.json({error:"无法读取"},{status:502}):Response.json({drafts:[]})));
+  render(<OnboardingWizard channels={channels} existingModels={existingModels}/>);fireEvent.click(screen.getByRole("button",{name:"添加模型"}));
+  fireEvent.click(screen.getByRole("button",{name:"读取上游模型"}));await screen.findByRole("alert");
+  const manual=screen.getByLabelText("手动输入上游模型");fireEvent.change(manual,{target:{value:"mobile-model"}});fireEvent.click(screen.getByRole("button",{name:/^添加$/}));
+  expect((screen.getByLabelText("上游模型 ID") as HTMLInputElement).value).toBe("mobile-model");expect(screen.getByLabelText("输入售价")).toBeTruthy();expect(screen.getByRole("button",{name:"保存草稿"})).toBeTruthy();
+ } finally {Object.defineProperty(window,"innerWidth",{configurable:true,value:width})}
+});

@@ -310,7 +310,7 @@ function CreateKeyDialog({
           <Input
             value={modelsText}
             onChange={(e) => setModelsText(e.target.value)}
-            placeholder="deepseek-v4-flash, gpt-5.6-sol"
+            placeholder="模型 ID，多个用逗号分隔"
             className="font-mono text-sm"
           />
         </label>
