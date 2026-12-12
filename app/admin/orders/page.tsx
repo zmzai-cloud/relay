@@ -27,6 +27,7 @@ export default async function OrdersPage() {
           paymentMethod: order.paymentMethod,
           paymentProvider: order.paymentProvider,
           status: order.status,
+          creditIssues: order.creditIssues,
           claimKey: order.claimKey,
           expiresAt: order.expiresAt.toISOString(),
           payerName: order.payerName,

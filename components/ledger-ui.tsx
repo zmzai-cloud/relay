@@ -21,10 +21,10 @@ export function LedgerHead({
   monoTitle?: boolean;
 }) {
   return (
-    <header className="border-b border-rule pb-4">
+    <header className="ws-heading">
       <div className="flex flex-wrap items-end justify-between gap-3.5">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-ink-2">{eyebrow}</p>
+          <p className="sr-only">{eyebrow}</p>
           <h1 className={`mt-1.5 text-[28px] font-semibold leading-tight tracking-tight ${monoTitle ? "font-mono" : ""}`}>{title}</h1>
           {description ? <p className="mt-2 max-w-[62ch] text-sm leading-6 text-ink-2">{description}</p> : null}
         </div>
@@ -50,9 +50,9 @@ export function Kpi({
 }) {
   const tone = danger ? "text-danger" : success ? "text-success" : "text-ink";
   return (
-    <div className="p-5">
+    <div className="min-w-0 bg-bg p-3.5 sm:p-5">
       <p className="font-mono text-xs text-ink-2">{label}</p>
-      <p className={`mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums ${tone}`}>{value}</p>
+      <p className={`mt-2 font-mono break-all text-xl sm:text-2xl font-semibold tracking-tight tabular-nums ${tone}`}>{value}</p>
       {hint ? <p className="mt-1.5 text-xs text-ink-2">{hint}</p> : null}
     </div>
   );
@@ -60,9 +60,9 @@ export function Kpi({
 
 /** 指标行：多卡以 1px 分隔拼成一整块。 */
 export function KpiRow({ children, cols = 3 }: { children: ReactNode; cols?: number }) {
-  const gridCols = cols === 4 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3";
+  const gridCols = cols === 4 ? "grid-cols-2 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-3";
   return (
-    <div className={`mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-line bg-line ${gridCols}`}>
+    <div className={`mt-6 grid gap-px overflow-hidden rounded-lg border border-line bg-line ${gridCols}`}>
       {children}
     </div>
   );
@@ -71,7 +71,7 @@ export function KpiRow({ children, cols = 3 }: { children: ReactNode; cols?: num
 /** 区块标题：硬规则线 + 可选右侧链接。 */
 export function SectHead({ title, more }: { title: string; more?: { label: string; href: string } }) {
   return (
-    <div className="flex items-baseline justify-between border-b border-rule pb-2.5">
+    <div className="flex items-baseline justify-between gap-2 pb-3">
       <h2 className="text-base font-semibold">{title}</h2>
       {more ? (
         <Link href={more.href} className="font-mono text-xs text-ink-2 transition-colors hover:text-ink">

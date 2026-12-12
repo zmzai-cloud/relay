@@ -5,36 +5,26 @@ import { Kpi, KpiRow, LedgerHead, SectHead } from "@/components/ledger-ui";
 import { RelayShell } from "@/components/relay-shell";
 import { getCurrentUser } from "@/providers/auth/session";
 import { connectMongo } from "@/providers/database/mongodb/connection";
+import { WalletOrderModel } from "@/providers/database/mongodb/models/wallet-order";
 import { ChannelModel } from "@/providers/database/mongodb/models/channel";
 import { ModelHealthModel } from "@/providers/database/mongodb/models/model-health";
 import { summarizeModelHealth } from "@/providers/channels/model-routing";
 import { ChannelAttemptModel } from "@/providers/database/mongodb/models/channel-attempt";
-import { UsageModel } from "@/providers/database/mongodb/models/usage";
+import { usageWindow } from "@/providers/billing/operations-report";
 import { cnyMicrosLabel } from "@/providers/billing/currency";
 import { loginUrl } from "@/config/site-origin";
 
-const money = (value: number) => cnyMicrosLabel(value, 2);
+const money = (value: number) => cnyMicrosLabel(value, value !== 0 && Math.abs(value) < 1250 ? 4 : 2);
 export const dynamic = "force-dynamic";
 
-interface UsageWindow { requests: number; completed: number; revenue: number; cost: number; }
-const emptyWindow = (): UsageWindow => ({ requests: 0, completed: 0, revenue: 0, cost: 0 });
-
-/** 请求窗口聚合：completed 计成功与收入/成本，failed/unsettled 只计请求总数（成功率分母）。 */
-function usageWindow(since: Date) {
-  return UsageModel.aggregate([
-    { $match: { createdAt: { $gte: since }, status: { $in: ["completed", "unsettled", "failed"] } } },
-    { $group: {
-      _id: null,
-      requests: { $sum: 1 },
-      completed: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] } },
-      revenue: { $sum: "$chargedMicros" },
-      cost: { $sum: "$costMicros" },
-    } },
-  ]).then((rows) => (rows[0] as UsageWindow | undefined) ?? emptyWindow());
-}
-
+type UsageWindow = Awaited<ReturnType<typeof usageWindow>>;
 const successRate = (w: UsageWindow) => (w.requests === 0 ? null : Math.round((w.completed / w.requests) * 1000) / 10);
-const profitMargin = (w: UsageWindow) => (w.revenue === 0 ? null : Math.round(((w.revenue - w.cost) / w.revenue) * 1000) / 10);
+function profitStat(label: string, w: UsageWindow): [string, string, string, "danger" | null] {
+  const margin = w.knownRevenue ? (100 * w.profit / w.knownRevenue).toFixed(1) + "%" : "—";
+  const missing = w.unknown ? ` · 缺 ${w.unknown} 笔成本` : "";
+  return [label, w.completed > w.unknown ? money(w.profit) : "—",
+    `收入 ${money(w.revenue)} · 毛利率 ${margin}${missing}`, w.profit < 0 ? "danger" : null];
+}
 
 export default async function AdminPage() {
   const user = await getCurrentUser();
@@ -43,7 +33,7 @@ export default async function AdminPage() {
   await connectMongo();
   const since24h = new Date(Date.now() - 86400000);
   const since7d = new Date(Date.now() - 7 * 86400000);
-  const [day, week, channels, attemptRows, health] = await Promise.all([
+  const [day, week, channels, attemptRows, health, openOrders] = await Promise.all([
     usageWindow(since24h),
     usageWindow(since7d),
     ChannelModel.find().select("+apiKey").sort({ priority: 1 }).lean(),
@@ -61,19 +51,30 @@ export default async function AdminPage() {
       } },
     ]),
     ModelHealthModel.find().select("+fingerprint").lean(),
+    WalletOrderModel.countDocuments({
+      paymentProvider: { $in: ["manual", null] },
+      $or: [{ status: "submitted" }, { status: "pending", expiresAt: { $gt: new Date() } }],
+    }),
   ]);
   const {blocked:blockedCount,pending:pendingCount,blockedByChannel}=summarizeModelHealth(channels,health);
   const attemptByChannel = new Map(attemptRows.map((row) => [String(row._id), row]));
 
   const stats: Array<[string, string, string, "danger" | null]> = [
     ["24h 请求", day.requests.toLocaleString(), `成功率 ${successRate(day) === null ? "—" : `${successRate(day)}%`}`, null],
-    ["24h 毛利", money(day.revenue - day.cost), `收入 ${money(day.revenue)} · 毛利率 ${profitMargin(day) === null ? "—" : `${profitMargin(day)}%`}`, day.revenue - day.cost < 0 ? "danger" : null],
-    ["7 天毛利", money(week.revenue - week.cost), `收入 ${money(week.revenue)} · 毛利率 ${profitMargin(week) === null ? "—" : `${profitMargin(week)}%`}`, week.revenue - week.cost < 0 ? "danger" : null],
+    profitStat("24h 毛利", day),
+    profitStat("7 天毛利", week),
     ["7 天请求", week.requests.toLocaleString(), `成功率 ${successRate(week) === null ? "—" : `${successRate(week)}%`}`, null],
   ];
   return (
     <RelayShell role="admin" userName={user.name}>
-      <LedgerHead eyebrow="管理后台" title="运营概览" description="调用、毛利与渠道健康度总览；毛利 = 收入 − 上游成本（成本未配置的渠道不计入）。" />
+      <LedgerHead eyebrow="管理后台" title="运营概览" description="按最近 24 小时和 7 天滚动统计。毛利和毛利率仅统计成本已知的已结算调用。" />
+      <nav aria-label="常用管理操作" className="mb-5 flex flex-wrap gap-3">
+        <Link className={openOrders ? "ws-primary" : "ws-action"} href="/admin/orders">
+          {openOrders ? `待核对充值 · ${openOrders}` : "充值订单"}
+        </Link>
+        <Link className="ws-action" href="/admin/users">用户余额</Link>
+        <Link className="ws-action" href="/admin/channels">管理渠道</Link>
+      </nav>
       <KpiRow cols={4}>
         {stats.map(([label, value, hint, danger]) => (
           <Kpi key={label} label={label} value={value} hint={hint} danger={danger === "danger"} />

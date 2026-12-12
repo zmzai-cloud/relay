@@ -37,7 +37,7 @@ export default async function ModelsPage() {
       <LedgerHead eyebrow="管理后台" title="模型与价格" description="价格与推理强度在这里管理；上游映射在「渠道与路由」维护。" />
 
       <OnboardingWizard channels={channels.map(c => ({id:String(c._id),name:c.name,executeMultiplier:c.executeMultiplier??1}))} existingModels={models.map(m=>({model:m.model,inputPricePer1kMicros:m.inputPricePer1kMicros,outputPricePer1kMicros:m.outputPricePer1kMicros,cacheReadPricePer1kMicros:m.cacheReadPricePer1kMicros,cacheWritePricePer1kMicros:m.cacheWritePricePer1kMicros,maxInputTokens:m.maxInputTokens,maxOutputTokens:m.maxOutputTokens,allowedReasoningEfforts:m.allowedReasoningEfforts}))} />
-      <h2 className="mt-8 text-lg font-semibold">渠道</h2>
+      <details className="ws-disclosure mt-6"><summary>查看渠道和成本</summary>
       <div className="mt-3 overflow-x-auto rounded-lg border border-line">
         <table className="w-full min-w-[32rem] border-collapse text-sm">
           <thead>
@@ -64,7 +64,8 @@ export default async function ModelsPage() {
         </table>
       </div>
 
-      <h2 className="mt-10 text-lg font-semibold">模型管理</h2>
+      </details>
+      <h2 className="mt-6 text-lg font-semibold">模型管理</h2>
       <p className="mt-2 text-sm text-ink-2">注册新模型、调整价格与 max_tokens 上限、启停模型。新增后即可在「渠道与路由」中为其配置上游映射。</p>
       <div className="mt-3">
         <ModelsPanel initialPrices={models.map((m) => ({

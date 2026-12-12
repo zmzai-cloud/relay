@@ -101,7 +101,7 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
       </div>
       <p className="text-xs text-ink-2">「可路由」表示当前没有阻断记录，不保证上游实时可用。价格按实际使用的渠道计算。</p>
       <div className="overflow-x-auto rounded-lg border border-line bg-bg">
-        <table className="w-full min-w-[44rem] border-collapse text-sm">
+        <table className="ws-catalog w-full min-w-[44rem] border-collapse text-sm">
           <thead>
             <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
               <th className="px-4 py-2.5 font-normal">模型</th>
@@ -124,9 +124,9 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
                 </td>
                 <td className="px-4 py-3 font-mono text-xs text-ink-2">{row.channel}</td>
                 <td className="px-4 py-3 text-xs text-ink-2">{row.available ? "可路由" : "暂不可用"}</td>
-                <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-muted">{row.maxInputTokens.toLocaleString()}</td>
-                <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.inputPricePer1kMicros)}</td>
-                <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.outputPricePer1kMicros)}</td>
+                <td data-label="上下文" className="px-4 py-3 text-right font-mono text-xs tabular-nums text-muted">{row.maxInputTokens.toLocaleString()}</td>
+                <td data-label="输入 / 1K" className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.inputPricePer1kMicros)}</td>
+                <td data-label="输出 / 1K" className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.outputPricePer1kMicros)}</td>
                 <td className="px-4 py-3 text-right font-mono text-xs text-muted">
                   {row.cacheReadPricePer1kMicros > 0 ? moneyMicros(row.cacheReadPricePer1kMicros) : "—"}
                 </td>

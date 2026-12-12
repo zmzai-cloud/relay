@@ -2,151 +2,97 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CommandPalette, Icon, type AppPaletteItem } from "@zmzai/theme";
+import { apiUrl } from "@/config/site-origin";
+import { LogoutButton } from "./logout-button";
+import { RelayMark } from "./relay-mark";
+import { activeGroup, workspaceGroups } from "./workspace-nav";
 
-import { AppShell as ThemeAppShell, AppShellAccountRow, Button } from "@zmzai/theme";
-import type { AppNavSection, AppPaletteItem } from "@zmzai/theme";
-import { apiUrl, loginUrl, siteHost } from "@/config/site-origin";
-import { LogoutButton } from "@/components/logout-button";
-
-
-
-const publicSection: AppNavSection = {
-  label: "广场",
-  items: [
-    { label: "模型广场", href: "/models", icon: "grid", keywords: "models model" },
-    { label: "API 文档", href: "/docs", icon: "book", keywords: "docs api" },
-  ],
-};
-
-const consoleSection: AppNavSection = {
-  label: "控制台",
-  items: [
-    { label: "概览", href: "/dashboard", icon: "home", keywords: "overview dashboard" },
-    { label: "API Keys", href: "/dashboard/keys", icon: "key", keywords: "keys token" },
-    { label: "用量", href: "/dashboard/activity", icon: "activity", keywords: "usage calls" },
-    { label: "账单", href: "/dashboard/ledger", icon: "receipt", keywords: "ledger billing" },
-    { label: "额度充值", href: "/dashboard/billing", icon: "wallet", keywords: "topup balance" },
-  ],
-};
-
-const adminSection: AppNavSection = {
-  label: "管理",
-  items: [
-    { label: "运营概览", href: "/admin", icon: "gauge", keywords: "ops overview" },
-    { label: "模型与价格", href: "/admin/models", icon: "coins", keywords: "prices models" },
-    { label: "渠道与路由", href: "/admin/channels", icon: "link", keywords: "channels routing" },
-    { label: "用户与余额", href: "/admin/users", icon: "users", keywords: "users balance" },
-    { label: "额度管理", href: "/admin/wallet", icon: "wallet", keywords: "wallet credit transfer topup 划拨" },
-    { label: "毛利报表", href: "/admin/profit", icon: "trend-up", keywords: "profit margin" },
-    { label: "充值订单", href: "/admin/orders", icon: "receipt", keywords: "orders topup" },
-    { label: "调用与账本", href: "/admin/activity", icon: "activity", keywords: "usage ledger" },
-    { label: "运营调整", href: "/admin/operations", icon: "sliders", keywords: "operations" },
-    { label: "全部 Token", href: "/admin/keys", icon: "key", keywords: "all keys" },
-  ],
-};
-
-/**
- * relay 站点装配层 — theme AppShell 的薄封装，保持旧 props 签名兼容（页面零改动）。
- * 站点信息（导航分组/品牌/余额/⌘K 条目/账户块）在此注入，UI 结构由 @zmzai/theme 统一。
- */
-export function AppShell({
-  user,
-  isAdminUser = false,
-  children,
-}: {
-  user?: { name: string } | null;
-  isAdminUser?: boolean;
-  children: ReactNode;
+export function AppShell({ user, isAdminUser = false, children }: {
+  user: { name: string }; isAdminUser?: boolean; children: ReactNode;
 }) {
-  const pathname = usePathname() ?? "/";
+  const path = usePathname();
   const router = useRouter();
-  const [balanceLabel, setBalanceLabel] = useState<string | null>(null);
-  const [modelNames, setModelNames] = useState<string[]>([]);
+  const admin = isAdminUser && (path === "/admin" || path.startsWith("/admin/"));
+  const groups = admin ? workspaceGroups.admin : workspaceGroups.personal;
+  const current = activeGroup(groups, path);
+  const [open, setOpen] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState("");
 
-  const isLoggedIn = Boolean(user);
-  const sections = useMemo<AppNavSection[]>(() => {
-    const all = [publicSection];
-    // 未登录不渲染控制台组（点了也只会被 307 到登录页），登录后出现
-    if (user) all.push(consoleSection);
-    if (isAdminUser) all.push(adminSection);
-    return all;
-  }, [isAdminUser, user]);
-
-  // 登录后拉取余额与模型列表（401 时静默跳过，不干扰渲染）
   useEffect(() => {
-    if (!isLoggedIn) return;
-    fetch("/api/me/balance")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && typeof data.availableMicros === "number") {
-          setBalanceLabel(`¥${((data.availableMicros * 800) / 100000000).toFixed(2)}`);
-        }
-      })
-      .catch(() => {});
-    fetch("/api/v1/models")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.models)) setModelNames(data.models.map((m: { model: string }) => m.model));
-      })
-      .catch(() => {});
-  }, [isLoggedIn]);
-
-  const copyBaseUrl = useCallback(() => {
-    void navigator.clipboard?.writeText(`${apiUrl("/v1")}`);
+    function shortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !document.querySelector('[role="dialog"],dialog[open]')) {
+        e.preventDefault();
+        setOpen(true);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
   }, []);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    fetch("/api/v1/models", { signal: controller.signal }).then(r => r.ok ? r.json() : null)
+      .then(data => setModels(data?.models?.map((item: { model: string }) => item.model) ?? []))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open]);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(""), 3000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
 
-  const paletteItems = useMemo<AppPaletteItem[]>(() => {
-    const navItems: AppPaletteItem[] = sections.flatMap((section) =>
-      section.items.map((item) => ({
-        label: item.label,
-        hint: section.label,
-        group: "导航",
-        icon: item.icon,
-        keywords: item.keywords,
-        run: () => router.push(item.href),
-      })),
-    );
-    const modelItems: AppPaletteItem[] = modelNames.map((name) => ({
-      label: name,
-      hint: "模型",
-      group: "模型",
-      icon: "arrow-right",
-      run: () => router.push(`/models/${encodeURIComponent(name)}`),
-    }));
-    const actions: AppPaletteItem[] = [
-      { label: "复制 API Base URL", hint: `${apiUrl("/v1")}`, group: "动作", icon: "copy", run: copyBaseUrl },
-    ];
-    return [...navItems, ...modelItems, ...actions];
-  }, [sections, modelNames, router, copyBaseUrl]);
-
-  const account = isLoggedIn ? (
-    <AppShellAccountRow name={user!.name} badge={isAdminUser ? "admin" : undefined}>
-      {isAdminUser ? (
-        <Link href="/dashboard" className="text-muted hover:text-accent">用户端</Link>
-      ) : null}
-      <LogoutButton />
-    </AppShellAccountRow>
-  ) : (
-    <div className="mt-auto border-t border-line px-2 pt-3">
-      <Link href={loginUrl("/dashboard")}>
-        <Button size="sm" className="w-full">登录</Button>
-      </Link>
-    </div>
-  );
+  const pages = [...workspaceGroups.personal, ...(isAdminUser ? workspaceGroups.admin : [])];
+  const items: AppPaletteItem[] = [
+    ...pages.flatMap(g => g.items.map(item => ({
+      label: item.label, hint: g.label, group: "页面", icon: g.icon, keywords: item.keywords,
+      run: () => router.push(item.href),
+    }))),
+    { label: "接入文档", group: "帮助", icon: "book", run: () => router.push("/docs") },
+    { label: "复制 API Base URL", group: "操作", icon: "copy", run: async () => {
+      try { await navigator.clipboard.writeText(apiUrl("/v1")); setFeedback("接入地址已复制"); }
+      catch { setFeedback(apiUrl("/v1")); }
+    } },
+    ...models.map(name => ({ label: name, group: "模型", run: () => router.push("/models/" + encodeURIComponent(name)) })),
+  ];
 
   return (
-    <ThemeAppShell
-      brand={{ label: "Margin", suffix: `· ${siteHost()}`, href: "/" }}
-      sections={sections}
-      pathname={pathname}
-      link={Link}
-      account={account}
-      headerExtras={balanceLabel ? <span className="font-mono text-xs text-muted">{balanceLabel}</span> : null}
-      paletteItems={paletteItems}
-    >
-      {children}
-    </ThemeAppShell>
+    <div className="workspace">
+      <aside className="ws-rail">
+        <div className="ws-brand"><RelayMark /></div>
+        {isAdminUser && <nav aria-label="工作空间" className="ws-switch">
+          <Link aria-current={!admin ? "true" : undefined} href="/dashboard">个人</Link>
+          <Link aria-current={admin ? "true" : undefined} href="/admin">管理</Link>
+        </nav>}
+        <nav aria-label="主导航" className="ws-main-nav">
+          {groups.map(group => <Link key={group.label} href={group.items[0].href} aria-current={group === current ? "page" : undefined}>
+            <Icon name={group.icon} size={19} />{group.label}
+          </Link>)}
+        </nav>
+        <Link href="/docs" className="ws-docs"><Icon name="book" size={18}/> 接入文档</Link>
+        <div className="ws-profile">
+          <span className="ws-avatar">{user.name.slice(0,1)}</span>
+          <span className="truncate">{user.name}</span><LogoutButton />
+        </div>
+      </aside>
+      <main className="ws-content">
+        <div className="ws-tools">
+          <button type="button" className="ws-search" onClick={() => setOpen(true)} aria-label="搜索页面和操作">
+            <Icon name="search" size={16}/><span>搜索操作</span><kbd>⌘ K</kbd>
+          </button>
+          <Link href="/docs" aria-label="接入文档"><Icon name="book" size={18}/></Link>
+          <div className="ws-exit"><LogoutButton compact /></div>
+        </div>
+        {current && current.items.length > 1 && <nav className="ws-tabs" aria-label={current.label}>
+          {current.items.map(item => <Link key={item.href} href={item.href} aria-current={item.href === path ? "page" : undefined}>{item.label}</Link>)}
+        </nav>}
+        {children}
+      </main>
+      <CommandPalette open={open} onClose={() => setOpen(false)} items={items} />
+      {feedback && <div role="status" className="ws-toast">{feedback}</div>}
+    </div>
   );
 }

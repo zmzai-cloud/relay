@@ -208,3 +208,23 @@ it("Stripe 创建失败不会留下可误付的订单或返回网关异常详情
   expect(await response.text()).not.toContain("sensitive");
   expect(await WalletOrderModel.countDocuments()).toBe(0);
 });
+
+it("核对每笔到账的收款金额和余额流水，重复通知只产生一笔入账", async () => {
+  const { GET: notify } = await import("@/app/api/payments/epay/notify/route");
+  const { PaymentReconciliationModel } = await import("@/providers/database/mongodb/models/payment-reconciliation");
+  const { order } = await (await purchase("alipay")).json();
+  const send = () => notify(epayNotification(order.orderNo));
+  const responses = await Promise.all([send(), send()]);
+  expect(responses.every(r => r.ok)).toBe(true);
+  const paid = await WalletOrderModel.findOne({ orderNo: order.orderNo }).lean().orFail();
+  expect(await BalanceLedgerModel.countDocuments({ orderId: paid._id })).toBe(1);
+  const { checkCredits } = await import("@/providers/billing/payment/check-credits");
+  const check = async () => (await checkCredits([paid])).get(paid.orderNo);
+  expect(await check()).toEqual([]);
+  await PaymentReconciliationModel.updateOne({ orderId: paid._id }, { paidAmountFen: 1 });
+  await BalanceLedgerModel.updateOne({ orderId: paid._id }, { amountMicros: 1 });
+  expect(await check()).toEqual(["收款记录不符", "余额流水不符"]);
+  await BalanceLedgerModel.deleteMany({});
+  expect(await check()).toContain("缺少余额流水");
+  expect(await BalanceLedgerModel.countDocuments()).toBe(0);
+});

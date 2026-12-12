@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
-import { Badge } from "@zmzai/theme";
+import { UserList } from "./user-list";
+import { getLocalUserModel } from "@/providers/auth/local/user-model";
+import { getServerEnv } from "@/config/env";
 import { LedgerHead } from "@/components/ledger-ui";
 import { RelayShell } from "@/components/relay-shell";
 import { getCurrentUser } from "@/providers/auth/session";
@@ -7,50 +9,34 @@ import { connectMongo } from "@/providers/database/mongodb/connection";
 import { BalanceAccountModel } from "@/providers/database/mongodb/models/balance";
 import { ApiKeyModel } from "@/providers/database/mongodb/models/apikey";
 import { UserModel } from "@zmzai/db";
-import { cnyMicrosLabel } from "@/providers/billing/currency";
+
 import { loginUrl } from "@/config/site-origin";
 
-const money = (value: number) => cnyMicrosLabel(value);
+
 export const dynamic = "force-dynamic";
 export default async function UsersPage() {
   const user = await getCurrentUser();
   if (!user) redirect(loginUrl("/admin/users"));
   if (user.role !== "admin") redirect("/dashboard");
   await connectMongo();
-  const [users, accounts, keys] = await Promise.all([UserModel.find().sort({ createdAt: -1 }).lean(), BalanceAccountModel.find().lean(), ApiKeyModel.find().lean()]);
+  const [users, accounts, counts] = await Promise.all([
+    getServerEnv().AUTH_PROVIDER === "local"
+      ? (await getLocalUserModel()).find().select("name email").sort({ createdAt:-1 }).lean()
+      : UserModel.find().select("name email").sort({ createdAt:-1 }).lean(),
+    BalanceAccountModel.find().select("userId balanceMicros reservedMicros").lean(),
+    ApiKeyModel.aggregate<{ _id: unknown; count: number }>([
+      { $match:{ status:"active" } }, { $group:{ _id:"$userId", count:{ $sum:1 } } },
+    ]),
+  ]);
+  const balances = new Map(accounts.map(a => [String(a.userId), Math.max(0,a.balanceMicros-a.reservedMicros)]));
+  const active = new Map(counts.map(k => [String(k._id),k.count]));
   return (
     <RelayShell role="admin" userName={user.name}>
-      <LedgerHead eyebrow="管理后台" title="用户与余额" description="全部账号的余额与 API Key 情况。调整余额请到「运营调整」。" />
-      <div className="mt-6 overflow-x-auto rounded-lg border border-line">
-        <table className="w-full min-w-[36rem] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
-              <th className="px-4 py-2.5 font-normal">用户</th>
-              <th className="px-4 py-2.5 text-right font-normal">可用余额</th>
-              <th className="px-4 py-2.5 text-right font-normal">活跃 Key</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {users.map((accountUser) => {
-              const account = accounts.find((item) => String(item.userId) === String(accountUser._id));
-              const tokenCount = keys.filter((key) => String(key.userId) === String(accountUser._id) && key.status === "active").length;
-              const availableMicros = Math.max(0, (account?.balanceMicros ?? 0) - (account?.reservedMicros ?? 0));
-              return (
-                <tr key={String(accountUser._id)}>
-                  <td className="px-4 py-3">
-                    <p className="font-medium">{accountUser.name}</p>
-                    <p className="font-mono text-xs text-muted">{accountUser.email}</p>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Badge variant={availableMicros > 0 ? "success" : "outline"} size="sm" className="font-mono">{money(availableMicros)}</Badge>
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-xs text-muted">{tokenCount}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <LedgerHead eyebrow="管理后台" title="用户与余额" description="直接调整个人余额可在这里操作。资金池划拨请使用额度管理。" />
+      <UserList users={users.map(u => ({
+        id:String(u._id), name:u.name || "", email:u.email || "",
+        availableMicros: balances.get(String(u._id)) ?? 0, activeKeys:active.get(String(u._id)) ?? 0,
+      }))} />
     </RelayShell>
   );
 }

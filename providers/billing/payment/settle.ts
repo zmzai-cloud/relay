@@ -65,6 +65,9 @@ export async function reviewManualOrder(id: string, adminId: string, review: Man
       await order.save({ session });
       return null;
     }
+    if (review.action === "approve" && review.paidAmountFen !== undefined && review.paidAmountFen !== order.paymentAmountFen) {
+      throw new OrderSettlementError("ORDER_PAYMENT_MISMATCH");
+    }
     order.reviewedBy = new Types.ObjectId(adminId);
     order.reviewedAt = new Date();
     order.reviewNote = review.reviewNote || null;
@@ -110,6 +113,7 @@ async function fulfillOrder(order: WalletOrderDocument, session: ClientSession, 
   }
   await BalanceLedgerModel.create([{
     _id: ledgerId,
+    orderId: order._id,
     userId: order.userId,
     kind: "purchase_credit",
     amountMicros: order.creditMicros,

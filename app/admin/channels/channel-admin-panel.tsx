@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { healthLabels } from "@/providers/channels/health-labels";
 import { Badge } from "@zmzai/theme/components/badge";
 import { Button } from "@zmzai/theme/components/button";
@@ -83,7 +83,7 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
-  const formRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
   const editing = channels.find((channel) => channel._id === editingId) ?? null;
 
   // 提示条自动退场，避免长期占据版面
@@ -93,24 +93,26 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
     return () => clearTimeout(timer);
   }, [notice]);
 
-  function beginEdit(channel: Channel) {
-    setEditingId(channel._id); setForm(formForChannel(channel)); setError(null); setNotice(null);
-    // 编辑表单在渠道表下方，视口外时点击「编辑」看起来毫无反应——滚动过去并聚焦名称框
-    requestAnimationFrame(() => {
-      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      formRef.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
-    });
+  function beginEdit(channel?: Channel) {
+    setEditingId(channel?._id ?? null);
+    setForm(channel ? formForChannel(channel) : emptyForm());
+    setError(null);
+    setNotice(null);
+    setVisible(true);
   }
-  function cancelEdit() { setEditingId(null); setForm(emptyForm()); setError(null); setNotice(null); }
+  function cancelEdit() {
+    setVisible(false); setEditingId(null); setForm(emptyForm()); setError(null); setNotice(null);
+  }
   async function save(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(null); setNotice(null);
     const requireKey = !editingId;
     if (requireKey && !form.apiKey.trim()) { setBusy(false); setError("请填写上游 Key"); return; }
+    try {
     const response = await fetch(editingId ? `/api/admin/channels/${editingId}` : "/api/admin/channels", {
       method: editingId ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(toPayload(form, requireKey)),
     });
     const json = await response.json().catch(() => ({})); setBusy(false);
-    if (!response.ok) { setError(json.error ?? "保存失败"); return; }
+    if (!response.ok || !json.channel) { setError(json.error ?? "保存失败"); return; }
     setChannels((previous) => (editingId ? previous.map((channel) => channel._id === editingId ? json.channel : channel) : [...previous, json.channel]).sort((a, b) => a.priority - b.priority));
     // 保存成功后必须留下可见反馈：此前直接 cancelEdit() 会连提示一起清掉，
     // 用户点完「保存修改」看不出到底成没成功。
@@ -119,14 +121,23 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
     const wasEditing = Boolean(editingId);
     setEditingId(null); setForm(emptyForm()); setError(null);
     setNotice(wasEditing ? `已保存「${savedName}」的修改` : `已新增渠道「${savedName}」`);
+    setTestResult(prev => ({ ...prev, [savedId]: "" }));
+    setVisible(false);
     setFlashId(savedId);
     setTimeout(() => setFlashId((current) => (current === savedId ? null : current)), 2400);
+    } catch {
+      setError("保存结果未知，请刷新核对后再试。");
+    } finally { setBusy(false); }
   }
   async function testChannel(id: string) {
     setTestResult((previous) => ({ ...previous, [id]: "测试中..." }));
+    try {
     const response = await fetch(`/api/admin/channels/${id}/test`, { method: "POST" });
     const json = await response.json().catch(() => ({})) as ChannelTestResult;
     setTestResult((previous) => ({ ...previous, [id]: formatTestResult(json) }));
+    } catch {
+      setTestResult(prev => ({ ...prev, [id]: "测试未完成，请重试" }));
+    }
   }
   const update = <K extends keyof ChannelForm>(key: K, value: ChannelForm[K]) => setForm((previous) => ({ ...previous, [key]: value }));
 
@@ -149,71 +160,42 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        {/* 渠道表 6 列，侧栏布局下左列放不下 44rem——上下结构全宽展示，避免横向滚动条 */}
-        {channels.length ? (
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[44rem] border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
-                  <th className="px-4 py-2.5 font-normal">渠道</th>
-                  <th className="px-4 py-2.5 font-normal">优先级</th>
-                  <th className="px-4 py-2.5 font-normal">模型</th>
-                  <th className="px-4 py-2.5 font-normal">成本 / 1k</th>
-                  <th className="px-4 py-2.5 font-normal">执行倍率</th>
-                  <th className="px-4 py-2.5 font-normal">状态</th>
-                  <th className="px-4 py-2.5" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {channels.map((channel) => (
-                  <tr key={channel._id} className={`align-top transition-colors ${editingId === channel._id || flashId === channel._id ? "bg-surface" : "hover:bg-surface"}`}>
-                    <td className="px-4 py-3">
-                      <p className="font-medium">{channel.name}</p>
-                      <p className="break-all font-mono text-xs text-muted">{channel.baseUrl}</p>
-                      {testResult[channel._id] ? <p className="mt-1 font-mono text-xs text-accent">{testResult[channel._id]}</p> : null}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">P{channel.priority}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">{channel.models.map((mapping) => (mapping.public === mapping.upstream ? mapping.public : `${mapping.public}→${mapping.upstream}`)).join(" · ")}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">
-                      {channel.inputCostPer1kTokensMicros === null
-                        ? (Object.keys(channel.modelCosts ?? {}).length > 0 ? "模型级覆盖" : "待配置")
-                        : `${cnyMicrosLabel(channel.inputCostPer1kTokensMicros, 4)} / ${cnyMicrosLabel(channel.outputCostPer1kTokensMicros ?? 0, 4)}`}
-                      {Object.keys(channel.modelCosts ?? {}).length > 0 ? <span className="block">覆盖 {Object.keys(channel.modelCosts).length} 个模型</span> : null}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">×{channel.executeMultiplier ?? 1}</td>
-                    <td className="px-4 py-3">
-                      <Badge variant={channel.enabled ? "success" : "outline"} size="sm">{channel.enabled ? "启用" : "停用"}</Badge>
-
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <Button type="button" variant={editingId === channel._id ? "secondary" : "ghost"} size="sm" onClick={() => beginEdit(channel)}>{editingId === channel._id ? "编辑中" : "编辑"}</Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => testChannel(channel._id)}>测试</Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="rounded-lg border border-line px-4 py-6 text-sm text-muted">还没有渠道，先在下方添加第一个上游。</p>
-        )}
-      </div>
-
-      <div ref={formRef} className="max-w-2xl scroll-mt-6 rounded-lg border border-line bg-bg p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">{editing ? `编辑 ${editing.name}` : "添加渠道"}</h2>
-          {editing ? <Button type="button" variant="ghost" size="sm" onClick={cancelEdit}>取消编辑</Button> : null}
+    <section className="ws-panel">
+      {notice && <p role="status" className="mb-4 rounded-lg bg-surface p-3 text-sm text-accent">{notice}</p>}
+      {!visible ? <>
+        <div className="ws-between">
+          <h2>上游渠道 · {channels.length}</h2>
+          <Button onClick={() => beginEdit()}>添加渠道</Button>
         </div>
-        {notice ? (
-          <div className="mt-3 flex items-center gap-2 rounded-md bg-surface px-3 py-2 text-xs" role="status">
-            <Badge variant="success" size="sm">成功</Badge>
-            <span>{notice}</span>
+        {channels.map(channel => <div key={channel._id} className={`ws-list-row ws-channel ${flashId === channel._id ? "bg-surface" : ""}`}>
+          <div className="min-w-0 flex-1 break-all">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>{channel.name}</strong>
+              <Badge variant={channel.enabled ? "success" : "outline"} size="sm">{channel.enabled ? "启用" : "停用"}</Badge>
+            </div>
+            <small>优先级 {channel.priority} · {channel.models.length} 个模型 · 执行倍率 ×{channel.executeMultiplier ?? 1}</small>
+            {testResult[channel._id] && <p role="status" className="mt-2 text-sm text-accent">{testResult[channel._id]}</p>}
+            <details className="mt-2 text-sm text-ink-2">
+              <summary>查看映射和成本</summary>
+              <small>{channel.baseUrl}</small>
+              <small>{channel.models.map(m => m.public === m.upstream ? m.public : m.public+" → "+m.upstream).join("、") || "未设置映射"}</small>
+              <small>每千 Token 输入 / 输出成本 · {channel.inputCostPer1kTokensMicros === null
+                ? "待配置" : cnyMicrosLabel(channel.inputCostPer1kTokensMicros)+" / "+cnyMicrosLabel(channel.outputCostPer1kTokensMicros ?? 0)}
+                {Object.keys(channel.modelCosts ?? {}).length > 0 && ` · ${Object.keys(channel.modelCosts).length} 个模型单独计价`}</small>
+            </details>
           </div>
-        ) : null}
-        {editing ? <p className="mt-2 text-xs text-muted">改完点「保存修改」生效；放弃改动点右上「取消编辑」。</p> : null}
-        <form onSubmit={save} className="mt-4 flex flex-col gap-3">
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" size="sm" disabled={testResult[channel._id] === "测试中..."} onClick={() => testChannel(channel._id)}>测试</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => beginEdit(channel)}>编辑</Button>
+          </div>
+        </div>)}
+        {!channels.length && <p className="ws-empty">添加第一个渠道，连接上游模型。</p>}
+      </> : <div className="max-w-2xl">
+        <div className="ws-between">
+          <h2>{editing ? `编辑 ${editing.name}` : "添加渠道"}</h2>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={cancelEdit}>取消</Button>
+        </div>
+        <form onSubmit={save}><fieldset disabled={busy} className="mt-4 flex min-w-0 flex-col gap-4">
           {!editing && (
             <ChannelPresetSelect
               name={form.name}
@@ -226,12 +208,14 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
           <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">Base URL</span><Input required type="url" value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value, apiKey: editing ? form.apiKey : "" })} className="font-mono text-xs" placeholder="https://api.example.com/v1" /></label>
           <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">上游 Key{editing ? "（留空则保持不变）" : ""}</span><Input type="password" autoComplete="new-password" required={!editing} value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder={editing ? "不回显；仅填写时替换" : "sk-..."} /></label>
           <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">模型映射（对外名=上游名，逗号分隔）</span><Input required value={form.modelsText} onChange={(event) => update("modelsText", event.target.value)} className="font-mono text-xs" placeholder="已注册模型 ID=上游模型 ID" /></label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={(event) => update("enabled", event.target.checked)} /> 启用</label>
+          <details className="ws-disclosure"><summary>调度与成本设置 <span>优先级、倍率、超时</span></summary>
+          <div className="mt-4 grid gap-4">
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">优先级（小=先试）</span><Input type="number" min="0" value={form.priority} onChange={(event) => update("priority", Number(event.target.value))} /></label>
             <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">超时（毫秒）</span><Input type="number" min="1000" max="300000" value={form.timeoutMs} onChange={(event) => update("timeoutMs", Number(event.target.value))} /></label>
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={(event) => update("enabled", event.target.checked)} /> 启用</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.costsPending} onChange={(event) => update("costsPending", event.target.checked)} /> 成本待配置</label>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -246,10 +230,11 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
             <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">执行倍率（对用户收费 = 标准价 × 倍率）</span><Input type="number" min="0.01" step="0.01" value={form.executeMultiplier} onChange={(event) => update("executeMultiplier", Number(event.target.value))} className="font-mono text-xs" placeholder="例如 0.6（标准价 6 折卖）" /></label>
             <Button type="button" variant="secondary" onClick={applyCostMultiplier} className="self-end">按倍率填充成本</Button>
           </div>
-          {error ? <p className="text-sm text-danger">{error}</p> : null}
+          </div></details>
+          {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
           <Button disabled={busy} className="self-start">{busy ? "保存中..." : editing ? "保存修改" : "添加渠道"}</Button>
-        </form>
-      </div>
-    </div>
+        </fieldset></form>
+      </div>}
+    </section>
   );
 }

@@ -61,3 +61,12 @@ it("preserves the shared SSO redirects", async () => {
   await expect(BillingPage({ searchParams: Promise.resolve(params) })).rejects.toThrow(new Error(loginUrl(next)));
   await expect(LoginPage({ searchParams: Promise.resolve({ next }) })).rejects.toThrow(new Error(loginUrl("/dashboard")));
 });
+
+it("从模型详情登录后保留模型，只接受单个合法模型 ID", async () => {
+  state.user = { role: "admin" };
+  const target = "/dashboard?model=example-v2.1";
+  await expect(LoginPage({ searchParams: Promise.resolve({ next: target }) })).rejects.toThrow(new Error(target));
+  for (const value of [target + "&extra=1", "/dashboard?model=//other.example"]) {
+    await expect(LoginPage({ searchParams: Promise.resolve({ next: value }) })).rejects.toThrow(new Error("/admin"));
+  }
+});

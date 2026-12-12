@@ -102,7 +102,7 @@ export function KeyAdminPanel({ initialKeys }: { initialKeys: KeyItem[] }) {
   }
 
   return (
-    <div className="grid gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
+    <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
       <section>
         <h2 className="mb-3 text-lg font-semibold">已分发（{keys.length}）</h2>
         {keys.length === 0 ? (
@@ -208,11 +208,12 @@ export function KeyAdminPanel({ initialKeys }: { initialKeys: KeyItem[] }) {
           <div className="rounded-lg border border-accent bg-bg p-5">
             <p className="font-mono text-xs text-muted">新 Key 只显示这一次，立刻复制保存</p>
             <code className="mt-2 block break-all font-mono text-sm text-accent">{newKey}</code>
-            <p className="mt-4 text-xs text-muted">调用方式：</p>
+            <p className="mt-4 text-xs text-muted">先将密钥保存为环境变量 RELAY_KEY，再调用模型。</p>
             <pre className="mt-1 overflow-x-auto rounded-md bg-surface p-3 font-mono text-xs text-ink-2">{`curl ${apiUrl("/api/v1/chat/completions")} \\
-  -H "Authorization: Bearer ${newKey}" \\
+  -H "Authorization: Bearer $RELAY_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"model":"gpt-5.6-terra","reasoning_effort":"high","messages":[{"role":"user","content":"你好"}]}'`}</pre>
+            <Button type="button" className="mt-3" onClick={() => setNewKey("")}>我已保存</Button>
           </div>
         ) : null}
       </section>

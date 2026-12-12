@@ -2,8 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Types } from "mongoose";
 
-import { Badge } from "@zmzai/theme";
-import { Kpi, KpiRow, LedgerHead, SectHead, ledgerNum, ledgerTh } from "@/components/ledger-ui";
+import { Badge, Icon } from "@zmzai/theme";
+import { ledgerNum, ledgerTh } from "@/components/ledger-ui";
 import { RelayShell } from "@/components/relay-shell";
 import { getCurrentUser } from "@/providers/auth/session";
 import { loginUrl } from "@/config/site-origin";
@@ -12,6 +12,13 @@ import { BalanceAccountModel } from "@/providers/database/mongodb/models/balance
 import { UsageModel } from "@/providers/database/mongodb/models/usage";
 import { cnyMicrosLabel } from "@/providers/billing/currency";
 import { ensureWelcomeCredit } from "@/providers/billing/onboarding";
+
+import { QuickStart } from "./quick-start";
+import { Ribbon } from "@/components/relay-mark";
+import { getServerEnv } from "@/config/env";
+import { ApiKeyModel } from "@/providers/database/mongodb/models/apikey";
+import { getPublicChannels } from "@/providers/catalog/public-models";
+import { SpendChart } from "./spend-chart";
 
 export const dynamic = "force-dynamic";
 
@@ -41,115 +48,100 @@ function formatRelative(date: Date | string): string {
   return d.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
 }
 
-/** 近 7 天逐日消费（真实聚合，无调用日为 0）。 */
-async function dailySpend(userId: Types.ObjectId): Promise<Array<{ day: string; amount: number }>> {
-  const since = new Date();
-  since.setHours(0, 0, 0, 0);
-  since.setDate(since.getDate() - 6);
-  const rows = await UsageModel.aggregate<{ _id: string; amount: number }>([
-    { $match: { userId, createdAt: { $gte: since }, status: "completed" } },
-    { $group: { _id: { $dateToString: { format: "%m-%d", date: "$createdAt" } }, amount: { $sum: "$chargedMicros" } } },
+const dayMs = 86400000;
+
+async function spendByDay(userId: Types.ObjectId, days: number) {
+  const now = Date.now();
+  const offset = 8 * 3600000;
+  const start = Math.floor((now + offset) / dayMs) * dayMs - offset - (days - 1) * dayMs;
+  const rows = await UsageModel.aggregate<{ _id: { day: string; model: string }; amount: number; calls: number }>([
+    { $match: { userId, status: "completed", createdAt: { $gte: new Date(start), $lte: new Date(now) } } },
+    { $group: {
+      _id: { model: "$model", day: { $dateToString: { date: "$createdAt", timezone: "Asia/Shanghai", format: "%Y-%m-%d" } } },
+      amount: { $sum: "$chargedMicros" }, calls: { $sum: 1 },
+    } },
   ]);
-  const map = new Map(rows.map((r) => [r._id, r.amount]));
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(since);
-    d.setDate(since.getDate() + i);
-    const key = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    return { day: key, amount: map.get(key) ?? 0 };
-  });
-}
-
-/** 服务端渲染的迷你折线（SVG，无客户端依赖）。 */
-function Sparkline({ data }: { data: Array<{ day: string; amount: number }> }) {
-  const W = 640;
-  const H = 150;
-  const T = 14;
-  const max = Math.max(...data.map((d) => d.amount), 1);
-  const x = (i: number) => (data.length === 1 ? W / 2 : (i / (data.length - 1)) * W);
-  const y = (v: number) => T + (1 - v / max) * (H - 2 * T);
-  const line = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d.amount).toFixed(1)}`).join("");
-  const area = `${line}L${x(data.length - 1).toFixed(1)},${H - T}L0,${H - T}Z`;
-  const total = data.reduce((sum, d) => sum + d.amount, 0);
-  if (total === 0) {
-    return (
-      <div className="flex h-[150px] items-center justify-center rounded-lg border border-dashed border-line text-sm text-ink-2">
-        近 7 天暂无消费
-      </div>
-    );
+  const calendar = new Map<string, number>();
+  const models = new Map<string, number>();
+  for (let i = 0; i < days; i++) calendar.set(new Date(start + offset + i * dayMs).toISOString().slice(0,10), 0);
+  let calls = 0, total = 0;
+  for (const { _id, amount, calls: count } of rows) {
+    calendar.set(_id.day, (calendar.get(_id.day) ?? 0) + amount);
+    models.set(_id.model, (models.get(_id.model) ?? 0) + amount);
+    total += amount;
+    calls += count;
   }
-  return (
-    <figure className="m-0">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`近 7 天每日消费折线图，合计 ${money(total)}`}>
-        <path d={area} fill="oklch(0.21 0.008 265 / 0.06)" />
-        <path d={line} fill="none" stroke="var(--color-ink)" strokeWidth={1.5} />
-        <circle cx={x(data.length - 1)} cy={y(data[data.length - 1].amount)} r={3} fill="var(--color-ink)" />
-      </svg>
-      <figcaption className="mt-2 flex justify-between font-mono text-xs text-ink-2">
-        {data.map((d) => (
-          <span key={d.day}>{d.day}</span>
-        ))}
-      </figcaption>
-    </figure>
-  );
+  return { total, calls, points: Array.from(calendar), ranking: Array.from(models).sort((a,b) => b[1] - a[1]) };
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: {
+  searchParams: Promise<{ days?: string; model?: string; keyId?: string }>;
+}) {
+  const params = await searchParams;
+  const days = params.days === "30" ? 30 : 7;
+  const requested = typeof params.model === "string" ? params.model : undefined;
   const user = await getCurrentUser();
-  if (!user) redirect(loginUrl("/dashboard"));
+  if (!user) {
+    const target = requested ? "/dashboard?model=" + encodeURIComponent(requested) : "/dashboard";
+    if (getServerEnv().AUTH_PROVIDER === "local") redirect("/login?next=" + encodeURIComponent(target));
+    redirect(loginUrl(target));
+  }
   const uid = new Types.ObjectId(user.id);
   await connectMongo();
   await ensureWelcomeCredit(user.id);
-  const [account, usage, week] = await Promise.all([
+  const [account, usage, spend, channels, keys] = await Promise.all([
     BalanceAccountModel.findOne({ userId: uid }).lean(),
     UsageModel.find({ userId: uid }).sort({ createdAt: -1 }).limit(8).lean(),
-    dailySpend(uid),
+    spendByDay(uid, days),
+    getPublicChannels(),
+    ApiKeyModel.find({ userId: uid, status: "active" }).sort({ createdAt: -1 }).select("name prefix allowedModels").lean(),
   ]);
-  const charged = usage.reduce((sum, item) => sum + item.chargedMicros, 0);
-  const success = usage.filter((item) => item.status === "completed").length;
-  const availableMicros = Math.max(0, (account?.balanceMicros ?? 0) - (account?.reservedMicros ?? 0));
-  const weekTotal = week.reduce((sum, d) => sum + d.amount, 0);
-
+  const models = [...new Set(channels.flatMap(c => c.models.filter(m => m.available).map(m => m.model)))];
+  const available = Math.max(0, (account?.balanceMicros ?? 0) - (account?.reservedMicros ?? 0));
+  const recentSuccess = usage.filter(u => u.status === "completed").length;
+  const keyId = typeof params.keyId === "string" ? params.keyId : undefined;
   return (
     <RelayShell role="user" userName={user.name} isAdminUser={user.role === "admin"}>
-      <LedgerHead eyebrow="控制台" title="概览" description="余额、消费与最近调用。" />
-
-      {availableMicros === 0 ? (
-        <div className="mt-5 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4">
-          <svg className="mt-0.5 h-5 w-5 shrink-0 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-          </svg>
-          <p className="text-sm text-ink-2">
-            当前账户余额已用尽。
-            <Link href="/dashboard/billing" className="ml-1 font-medium text-accent underline underline-offset-4">去充值</Link>
-          </p>
-        </div>
-      ) : null}
-
-      <KpiRow>
-        <Kpi label="可用余额" value={money(availableMicros)} hint="随每次调用扣减" />
-        <Kpi label="近期消费" value={money(charged)} hint={`最近 ${usage.length} 笔调用`} />
-        <Kpi
-          label="近期成功率"
-          value={usage.length ? `${Math.round((success / usage.length) * 100)}%` : "—"}
-          hint={usage.length ? `${success} / ${usage.length} 笔成功` : "暂无调用"}
-        />
-      </KpiRow>
-
-      <div className="mt-10">
-        <SectHead title="每日消费 · 近 7 天" />
-        <div className="mt-4 rounded-lg border border-line bg-bg p-5">
-          <Sparkline data={week} />
-        </div>
-        {weekTotal > 0 ? (
-          <p className="mt-2 text-xs text-ink-2">
-            7 天合计 {money(weekTotal)}
-            {account ? <> · 总余额 {money(account.balanceMicros ?? 0)} / 已预留 {money(account.reservedMicros ?? 0)}</> : null}
-          </p>
-        ) : null}
+      <h1 className="ws-title">个人概览</h1>
+      <div className="ws-dashboard">
+        <section className="ws-panel ws-balance">
+          <Ribbon />
+          <div className="flex items-center gap-2 text-sm"><Icon name="wallet" size={18}/>可用余额</div>
+          <strong>{cnyMicrosLabel(available, available % 1250 ? 4 : 2)}</strong>
+          {available === 0 && <p className="text-sm">当前余额已用尽，请充值后再调用。</p>}
+          <div className="flex items-center gap-4">
+            <Link className="ws-primary" href="/dashboard/billing"><Icon name="plus" size={16}/>充值</Link>
+            <Link className="ws-link" href="/dashboard/ledger">收支明细 ↗</Link>
+          </div>
+          {!!account?.reservedMicros && <small>总余额 {money(account.balanceMicros)} · 已预留 {money(account.reservedMicros)}</small>}
+        </section>
+        <QuickStart models={models} initialModel={requested} initialKeyId={keyId}
+          key={JSON.stringify([requested,keyId])}
+          initialKeys={keys.map(k => ({ _id:String(k._id), name:k.name, prefix:k.prefix, allowedModels:k.allowedModels ?? [] }))}
+          expanded={!usage.length || !keys.length || !!requested || !!keyId} />
+        {!!usage.length && <>
+          <section className="ws-panel">
+            <div className="ws-between"><h2>消费趋势</h2>
+              <div className="ws-switch">{[7,30].map(n => <Link key={n} href={{ pathname: "/dashboard", query: { days: n, ...(requested && { model: requested }), ...(keyId && { keyId }) } }} scroll={false}
+                aria-current={days === n ? "page" : undefined}>{n} 天</Link>)}</div>
+            </div>
+            <div className="ws-metrics"><div><small>累计消费</small><strong>{money(spend.total)}</strong></div>
+              <div><small>已结算调用</small><strong>{spend.calls.toLocaleString()}</strong></div></div>
+            <SpendChart points={spend.points}/>
+          </section>
+          <section className="ws-panel">
+            <div className="ws-between"><h2>模型消费</h2><Link href="/dashboard/activity" className="ws-link">查看用量 ↗</Link></div>
+            {spend.ranking.slice(0,5).map(([name,amount],i) => <div key={name} className="ws-rank">
+              <div className="ws-between"><span className="truncate" title={name}>{name}</span><b>{money(amount)}</b></div>
+              <div><i style={{width: (spend.total ? amount*100/spend.total : 0)+"%", background:["#128771","#3880ba","#7561ba","#b28131","#788e86"][i]}} /></div>
+            </div>)}
+            {!spend.ranking.length && <p className="ws-empty">近 {days} 天暂无已结算调用</p>}
+          </section>
+        </>}
       </div>
-
-      <div className="mt-10">
-        <SectHead title="最近调用" more={{ label: "全部记录", href: "/dashboard/activity" }} />
+      {!!usage.length && <section className="ws-panel mt-5">
+        <div className="ws-between"><h2>最近调用</h2><Link href="/dashboard/activity" className="ws-link">全部记录 ↗</Link></div>
+        <small>最近 {usage.length} 次调用中 {recentSuccess} 次成功</small>
         <div className="mt-4 overflow-x-auto rounded-lg border border-line">
           <table className="w-full min-w-[36rem] border-collapse text-sm">
             <thead>
@@ -175,17 +167,10 @@ export default async function DashboardPage() {
                   <td className={`${ledgerNum} font-medium`}>{item.chargedMicros ? money(item.chargedMicros) : "¥0.00"}</td>
                 </tr>
               ))}
-              {usage.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-ink-2">
-                    还没有调用记录。创建 <Link href="/dashboard/keys" className="text-accent underline underline-offset-4">API Key</Link> 后即可开始调用。
-                  </td>
-                </tr>
-              ) : null}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>}
     </RelayShell>
   );
 }

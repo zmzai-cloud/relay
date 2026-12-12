@@ -13,6 +13,7 @@ type Order = Pick<WalletOrderRecord,
   _id: string;
   paymentProvider?: PaymentProviderId;
   status: string;
+  creditIssues?: string[];
   expiresAt: string;
   submittedAt: string | null;
   user: { name: string; email: string } | null;
@@ -46,9 +47,13 @@ export function OrderAdminPanel({ initialOrders }: { initialOrders: Order[] }) {
   const [message, setMessage] = useState<string | null>(null);
   const [lookup, setLookup] = useState("");
   const [filtered, setFiltered] = useState(false);
-  async function review(order: Order, action: "approve" | "reject") {
-    const reviewNote = window.prompt(action === "approve" ? "核对备注（可留空）" : "驳回原因（必填）", "");
-    if (reviewNote === null || (action === "reject" && !reviewNote.trim())) return;
+  const [decision, setDecision] = useState<{ id: string; action: "approve" | "reject"; note: string } | null>(null);
+
+  async function review(order: Order) {
+    if (busy || decision?.id !== order._id) return;
+    const { action } = decision;
+    const reviewNote = decision.note.trim();
+    if (action === "reject" && !reviewNote) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -63,7 +68,12 @@ export function OrderAdminPanel({ initialOrders }: { initialOrders: Order[] }) {
         setMessage(json.error ?? "审核失败");
         return;
       }
+      setDecision(null);
       setOrders((current) => current.map((item) => item._id === order._id ? { ...item, status: json.status, reviewNote } : item));
+      if (action === "approve" && !await loadOrders(filtered ? order.claimKey ?? "" : "")) {
+        setMessage(`${order.orderNo} 已核销，暂时无法复查到账，请刷新订单。`);
+        return;
+      }
       setMessage(`${order.orderNo} 已${action === "approve" ? "确认收款并开通" : "驳回"}`);
     } catch {
       setMessage("无法确认审核结果，请刷新订单后核对。");
@@ -81,14 +91,17 @@ export function OrderAdminPanel({ initialOrders }: { initialOrders: Order[] }) {
       const json = await response.json();
       if (!response.ok || !Array.isArray(json.orders)) {
         setMessage(json.error ?? "订单加载失败，请重试。");
-        return;
+        return false;
       }
+      setDecision(null);
       setOrders(json.orders);
       setFiltered(Boolean(key));
       if (!key) setLookup("");
       if (key && !json.orders.length) setMessage(`没有找到申请码 ${key} 的申请`);
+      return true;
     } catch {
       setMessage("订单加载失败，请重试。");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -125,14 +138,38 @@ export function OrderAdminPanel({ initialOrders }: { initialOrders: Order[] }) {
               <p className="mt-3 font-mono text-xs text-muted">
                 {isManual(order) ? `申请码 ${order.claimKey ?? "—"}` : order.paymentProvider === "stripe" ? "Stripe" : `易支付 · ${order.paymentMethod === "alipay" ? "支付宝" : "微信支付"}`}
                 {" · "}订单金额 {cny(order.paymentAmountFen)} · 充值额度 {cnyMicrosLabel(order.creditMicros, 2)}
-                {isManual(order) && order.status === "pending" && order.expiresAt ? ` · 码有效期至 ${new Date(order.expiresAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` : ""}
+                {isManual(order) && order.status === "pending" && order.expiresAt ? ` · 码有效期至北京时间  ${new Date(order.expiresAt).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit" })}` : ""}
               </p>
+              {order.creditIssues && (
+                <p className={`mt-2 text-xs ${order.creditIssues.length ? "text-danger" : "text-success"}`}>
+                  {order.creditIssues.length ? `内部对账异常 · ${order.creditIssues.join("、")}` : "内部对账一致 · 收款记录与余额流水已核对"}
+                </p>
+              )}
               {isManual(order) ? <p className="mt-2 text-xs text-muted">付款人：{order.payerName || "未填写"}{order.paymentNote ? ` · ${order.paymentNote}` : ""}</p> : null}
               {isManual(order) && order.screenshotUrl ? <a href={order.screenshotUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-xs text-accent underline">查看付款截图</a> : null}
-              {reviewable(order) ? (
+              {reviewable(order) && decision?.id === order._id ? (
+                <div className="mt-4 grid gap-3 rounded-xl bg-surface p-4 text-sm">
+                  {decision.action === "approve" && (
+                    <strong>请核对已实收 {cny(order.paymentAmountFen)}，将入账 {cnyMicrosLabel(order.creditMicros, 2)}</strong>
+                  )}
+                  <label className="grid gap-2">
+                    {decision.action === "approve" ? "核对备注（选填）" : "驳回原因（必填）"}
+                    <input className="min-w-0 rounded-lg border border-line bg-bg px-3 py-2" maxLength={500}
+                      value={decision.note} disabled={busy}
+                      onChange={event => setDecision({ ...decision, note: event.target.value })} />
+                  </label>
+                  <div className="flex flex-wrap gap-3">
+                    <Button type="button" disabled={busy || (decision.action === "reject" && !decision.note.trim())}
+                      variant={decision.action === "reject" ? "danger" : "primary"} onClick={() => void review(order)}>
+                      {decision.action === "approve" ? "确认入账" : "确认驳回"}
+                    </Button>
+                    <Button type="button" variant="secondary" disabled={busy} onClick={() => setDecision(null)}>取消</Button>
+                  </div>
+                </div>
+              ) : reviewable(order) ? (
                 <div className="mt-4 flex flex-wrap gap-3">
-                  <Button type="button" disabled={busy} onClick={() => review(order, "approve")} className="disabled:opacity-50">确认收款并开通</Button>
-                  <Button type="button" variant="danger" size="sm" disabled={busy} onClick={() => review(order, "reject")} className="disabled:opacity-50">驳回申请</Button>
+                  <Button type="button" disabled={busy} onClick={() => setDecision({ id: order._id, action: "approve", note: "" })}>确认收款并开通</Button>
+                  <Button type="button" variant="secondary" disabled={busy} onClick={() => setDecision({ id: order._id, action: "reject", note: "" })}>驳回申请</Button>
                 </div>
               ) : order.reviewNote ? (
                 <p className="mt-3 text-xs text-muted">审核备注：{order.reviewNote}</p>

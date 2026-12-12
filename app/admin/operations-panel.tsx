@@ -3,19 +3,21 @@
 import { useState } from "react";
 import { Button, Input } from "@zmzai/theme";
 import { cnyYuanToMicros } from "@/providers/billing/currency";
+import { AdjustBalance } from "./users/adjust-balance";
 import { UserPicker, type WalletTarget } from "@/components/user-picker";
 
 export function OperationsPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<WalletTarget | null>(null);
-  const [saving, setSaving] = useState(false);
+
 
   async function price(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setMessage(null);
-    const form = new FormData(event.currentTarget);
+    const element = event.currentTarget;
+    const form = new FormData(element);
     const res = await fetch("/api/admin/prices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -36,36 +38,7 @@ export function OperationsPanel() {
     const data = await res.json().catch(() => null);
     if (!res.ok) { setError(data?.error ?? "价目保存失败"); return; }
     setMessage("价目已保存");
-    event.currentTarget.reset();
-  }
-
-  async function balance(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setMessage(null);
-    if (!target) { setError("请先选择目标用户"); return; }
-    const form = new FormData(event.currentTarget);
-    const amount = Number(form.get("amount"));
-    if (!Number.isFinite(amount) || amount === 0) { setError("请输入非零金额"); return; }
-    setSaving(true);
-    try {
-      const res = await fetch("/api/admin/balances", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: target.id,
-          amountMicros: cnyYuanToMicros(amount),
-          reason: form.get("reason"),
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) { setError(data?.error ?? "余额调整失败"); return; }
-      setMessage(`已为 ${target.email} 调整 ¥${amount.toFixed(2)}（直接授信，不从资金池扣减）`);
-      event.currentTarget.reset();
-      setTarget(null);
-    } finally {
-      setSaving(false);
-    }
+    element.reset();
   }
 
   return (
@@ -93,16 +66,16 @@ export function OperationsPanel() {
         <Button className="self-start">保存价目</Button>
       </form>
 
-      <form onSubmit={balance} className="flex flex-col gap-3 rounded-lg border border-line bg-bg p-5">
+      <section className="flex flex-col gap-3 rounded-lg border border-line bg-bg p-5">
         <h2 className="text-lg font-semibold">余额调整</h2>
         <p className="text-xs text-muted">
           直接给用户加款/扣款，不动 admin 资金池。要从资金池划拨请用「额度管理」。
         </p>
         <UserPicker value={target} onChange={setTarget} />
-        <Input name="amount" required type="number" step="0.01" placeholder="金额（人民币元；负数为扣款）" />
-        <Input name="reason" required placeholder="调整原因" />
-        <Button className="self-start" disabled={saving}>{saving ? "处理中…" : "调整余额"}</Button>
-      </form>
+        {target && <AdjustBalance key={target.id} target={target} onSaved={() => {
+          setMessage("余额已调整"); setTarget(null);
+        }} />}
+      </section>
 
       {error ? <p className="text-sm text-danger lg:col-span-2">{error}</p> : null}
       {message ? <p className="font-mono text-sm text-accent lg:col-span-2">{message}</p> : null}

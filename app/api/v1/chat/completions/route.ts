@@ -13,6 +13,7 @@ import { connectMongo } from "@/providers/database/mongodb/connection";
 import { ChannelAttemptModel } from "@/providers/database/mongodb/models/channel-attempt";
 import { ChannelModel, resolveChannelCosts, type ModelCostOverride } from "@/providers/database/mongodb/models/channel";
 import { claimModelRecovery, releaseModelRecovery, recordModelSuccess, recordModelFailure, startRecoveryHeartbeat, type RecoveryLease, type ModelHealthKey } from "@/providers/channels/model-health";
+import { smartRoute } from "@/providers/channels/smart-routing";
 import { selectModelCandidates, type RoutingHealth } from "@/providers/channels/model-routing";
 import { classifyUpstreamError, readUpstreamErrorBody, type UpstreamErrorCategory } from "@/providers/channels/upstream-errors";
 import { ModelHealthModel } from "@/providers/database/mongodb/models/model-health";
@@ -191,6 +192,9 @@ export async function POST(req: NextRequest) {
   const reservePrice = effectivePrice(price, Math.max(...candidates.map((channel) => channel.executeMultiplier ?? 1)));
   const estimatedInputTokens = Math.min(price.maxInputTokens, Math.max(1, Math.ceil(Buffer.byteLength(messagesJson, "utf8") / 3)));
   const reserveOutputTokens = Math.min(parsed.data.max_tokens ?? 4096, price.maxOutputTokens);
+  if (!specifiedChannelName && candidates.length > 1) {
+    candidates = await smartRoute(candidates, parsed.data.model, estimatedInputTokens, reserveOutputTokens);
+  }
   const reserved = maximumChargeMicros({ maxInputTokens: estimatedInputTokens, maxOutputTokens: reserveOutputTokens, ...reservePrice, cacheWritePricePer1kMicros: reservePrice.cacheWritePricePer1kMicros || undefined });
   try { await reserveBalance({ usageId: usage._id, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, amountMicros: reserved }); }
   catch (e) {
@@ -240,7 +244,7 @@ export async function POST(req: NextRequest) {
       if (!upstream.ok) {
         const classified = classifyUpstreamError(upstream.status, await readUpstreamErrorBody(upstream), upstream.headers.get("retry-after"));
         failures.push(classified.category); if(classified.retryAt) retries.push(classified.retryAt);
-        await ChannelAttemptModel.create({ usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: `HTTP ${upstream.status}: ${classified.category}`, costStatus: "not_charged" });
+        await ChannelAttemptModel.create({ routingFingerprint: classified.affectsHealth ? healthKey.fingerprint : undefined, usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: `HTTP ${upstream.status}: ${classified.category}`, costStatus: "not_charged" });
         if(classified.affectsHealth) await recordModelFailure(healthKey, classified).catch(()=>console.error("记录模型健康状态失败"));
         else if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败"));
         continue;
@@ -248,7 +252,10 @@ export async function POST(req: NextRequest) {
       if (parsed.data.stream && upstream.body) { streamOwnsHeartbeat=true; return streamResponse(upstream.body, usage._id, channel, upstreamModel, parsed.data.model, effective, started, traceId, healthKey, recoveryLease,heartbeat); }
       const json = await upstream.json().catch(() => null);
       const tokens = json?.usage as Record<string, unknown> | undefined;
-      if (!tokens) { if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败")); await releaseReservation(usage._id); await UsageModel.updateOne({ _id: usage._id }, { $set: { status: "unsettled", lastError: "upstream omitted usage" } }); return error("USAGE_UNAVAILABLE", 502, "上游未返回用量，已取消扣费"); }
+      if (!tokens) {
+        await missingUsage(usage._id, healthKey, upstreamModel, started, recoveryLease, "upstream omitted usage");
+        return error("USAGE_UNAVAILABLE", 502, "上游未返回用量，已取消扣费");
+      }
       const prompt = (tokens.prompt_tokens as number) ?? 0; const completion = (tokens.completion_tokens as number) ?? 0;
       const { cacheRead, cacheWrite } = extractCacheTokens(tokens);
       const regularInput = Math.max(0, prompt - cacheRead - cacheWrite);
@@ -257,15 +264,28 @@ export async function POST(req: NextRequest) {
       const channelCosts = resolveChannelCosts(channel, parsed.data.model);
       const cost = channelCosts ? chargeMicros(regularInput, channelCosts.inputCostPer1kTokensMicros) + chargeMicros(cacheRead, channelCosts.cacheReadCostPer1kTokensMicros) + chargeMicros(cacheWrite, channelCosts.cacheWriteCostPer1kTokensMicros) + chargeMicros(completion, channelCosts.outputCostPer1kTokensMicros) : 0;
       received = true;
-      await ChannelAttemptModel.create({ usageId: usage._id, channelId: channel._id, upstreamModel, status: "completed", latencyMs: Date.now() - started, error: null, costStatus: channelCosts ? "known" : "unknown" });
+      await ChannelAttemptModel.create({ routingFingerprint: healthKey.fingerprint, usageId: usage._id, channelId: channel._id, upstreamModel, status: "completed", latencyMs: Date.now() - started, error: null, costStatus: channelCosts ? "known" : "unknown" });
       await settleReservation(usage._id, { chargedMicros: charged, costMicros: cost, promptTokens: prompt, completionTokens: completion, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, channelId: channel._id, upstreamModel, latencyMs: Date.now() - started, inputPricePer1kMicros: effective.inputPricePer1kMicros, outputPricePer1kMicros: effective.outputPricePer1kMicros, cacheReadPricePer1kMicros: cachePrices.cacheRead, cacheWritePricePer1kMicros: cachePrices.cacheWrite, inputCostPer1kTokensMicros: channelCosts?.inputCostPer1kTokensMicros ?? 0, outputCostPer1kTokensMicros: channelCosts?.outputCostPer1kTokensMicros ?? 0, cacheReadCostPer1kTokensMicros: channelCosts?.cacheReadCostPer1kTokensMicros ?? 0, cacheWriteCostPer1kTokensMicros: channelCosts?.cacheWriteCostPer1kTokensMicros ?? 0 }, { traceId });
       await recordModelSuccess(healthKey).catch(()=>console.error("记录模型健康状态失败"));
       if (specifiedChannelName) return NextResponse.json(json);
       return NextResponse.json(json);
-    } catch (e) { if(received) throw e; failures.push("upstream"); await ChannelAttemptModel.create({ usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: "upstream network failure", costStatus: "unknown" }); await recordModelFailure(healthKey,{category:"upstream",affectsHealth:true,retryAt:null}).catch(()=>console.error("记录模型健康状态失败")); } finally {if(!streamOwnsHeartbeat)heartbeat?.stop();}
+    } catch (e) { if(received) throw e; failures.push("upstream"); await ChannelAttemptModel.create({ routingFingerprint: healthKey.fingerprint, usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: "upstream network failure", costStatus: "unknown" }); await recordModelFailure(healthKey,{category:"upstream",affectsHealth:true,retryAt:null}).catch(()=>console.error("记录模型健康状态失败")); } finally {if(!streamOwnsHeartbeat)heartbeat?.stop();}
   }
   await releaseReservation(usage._id); await UsageModel.updateOne({ _id: usage._id }, { $set: { status: "failed", lastError: "all eligible channels failed" } });
   return upstreamUnavailable(failures,retries.sort((a,b)=>a.getTime()-b.getTime())[0]);
+}
+
+async function missingUsage(
+  usageId: import("mongoose").Types.ObjectId, key: ModelHealthKey, upstreamModel: string,
+  started: number, lease: RecoveryLease | null, reason: string,
+) {
+  if (lease) await releaseModelRecovery(key, lease).catch(() => console.error("释放模型检测锁失败"));
+  await releaseReservation(usageId);
+  await UsageModel.updateOne({ _id: usageId }, { $set: { status: "unsettled", lastError: reason } });
+  await ChannelAttemptModel.create({
+    usageId, channelId: key.channelId, upstreamModel, routingFingerprint: key.fingerprint,
+    status: "failed", latencyMs: Date.now() - started, error: reason, costStatus: "unknown",
+  }).catch(() => console.error("记录用量缺失样本失败"));
 }
 
 /** 流式 idle 超时：只要在此时长内收到过新数据就重置计时；连续无新数据
@@ -302,7 +322,9 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
         if (!payload || payload === "[DONE]") continue;
         try { const event = JSON.parse(payload); if (event.usage) value = event.usage; } catch { /* Ignore malformed non-usage events already sent to the client. */ }
       }
-      if (!value) { if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败")); await releaseReservation(usageId); await UsageModel.updateOne({ _id: usageId }, { $set: { status: "unsettled", lastError: "stream omitted usage" } }); }
+      if (!value) {
+        await missingUsage(usageId, healthKey, upstreamModel, started, recoveryLease, "stream omitted usage");
+      }
       else {
         const prompt = (value.prompt_tokens as number) ?? 0; const completion = (value.completion_tokens as number) ?? 0;
         const { cacheRead, cacheWrite } = extractCacheTokens(value);
@@ -313,7 +335,7 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
         const inputCost = channelCosts?.inputCostPer1kTokensMicros ?? 0; const outputCost = channelCosts?.outputCostPer1kTokensMicros ?? 0;
         const cacheReadCost = channelCosts?.cacheReadCostPer1kTokensMicros ?? 0; const cacheWriteCost = channelCosts?.cacheWriteCostPer1kTokensMicros ?? 0;
         const cost = channelCosts ? chargeMicros(regularInput, inputCost) + chargeMicros(cacheRead, cacheReadCost) + chargeMicros(cacheWrite, cacheWriteCost) + chargeMicros(completion, outputCost) : 0;
-        await ChannelAttemptModel.create({ usageId, channelId: channel._id, upstreamModel, status: "completed", latencyMs: Date.now() - started, error: null, costStatus: channelCosts ? "known" : "unknown" });
+        await ChannelAttemptModel.create({ routingFingerprint: healthKey.fingerprint, usageId, channelId: channel._id, upstreamModel, status: "completed", latencyMs: Date.now() - started, error: null, costStatus: channelCosts ? "known" : "unknown" });
         await settleReservation(usageId, { chargedMicros: charged, costMicros: cost, promptTokens: prompt, completionTokens: completion, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, channelId: channel._id, upstreamModel, latencyMs: Date.now() - started, inputPricePer1kMicros: price.inputPricePer1kMicros, outputPricePer1kMicros: price.outputPricePer1kMicros, cacheReadPricePer1kMicros: cachePrices.cacheRead, cacheWritePricePer1kMicros: cachePrices.cacheWrite, inputCostPer1kTokensMicros: inputCost, outputCostPer1kTokensMicros: outputCost, cacheReadCostPer1kTokensMicros: cacheReadCost, cacheWriteCostPer1kTokensMicros: cacheWriteCost }, { traceId });
         await recordModelSuccess(healthKey).catch(()=>console.error("记录模型健康状态失败"));
       }
@@ -332,6 +354,12 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
         const reason = isIdle ? "上游流 120s 无数据（idle 超时），疑似死连接" : `上游流读取失败: ${detail.slice(0, 150)}`;
         console.error("[stream-fail]", usageId.toString(), detail);
         await UsageModel.updateOne({ _id: usageId }, { $set: { status: "failed", lastError: reason.slice(0, 200) } });
+        if (!upstreamComplete) {
+          await ChannelAttemptModel.create({
+            usageId, channelId: channel._id, upstreamModel, routingFingerprint: healthKey.fingerprint,
+            status: "failed", latencyMs: Date.now() - started, error: "upstream stream failure", costStatus: "unknown",
+          }).catch(() => console.error("记录流式失败样本失败"));
+        }
         if(!upstreamComplete) await recordModelFailure(healthKey,{category:"upstream",affectsHealth:true,retryAt:null}).catch(()=>console.error("记录模型健康状态失败"));
         else if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败"));
         try { controller.error(new Error(reason)); } catch { /* controller 已关（客户端断开的竞态）*/ }

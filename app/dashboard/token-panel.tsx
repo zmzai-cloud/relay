@@ -1,396 +1,142 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { Badge, Button, Input } from "@zmzai/theme";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogClose,
-} from "@zmzai/theme";
-import { apiUrl } from "@/config/site-origin";
-import { cnyYuanToMicros } from "@/providers/billing/currency";
+import { useRef, useState, type FormEvent } from "react";
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input } from "@zmzai/theme";
+import { cnyMicrosLabel, cnyYuanToMicros } from "@/providers/billing/currency";
+import Link from "next/link";
 
-interface Key {
-  _id: string;
-  prefix: string;
-  name: string;
-  status: string;
-  rateLimitPerMinute: number;
-  monthlySpendLimitMicros: number;
-  monthlySpendUsedMicros: number;
-  lastUsedAt: string | null;
+export type KeyOption = { _id: string; name: string; prefix: string; allowedModels: string[] };
+type Key = KeyOption & {
+  status: string; rateLimitPerMinute: number; monthlySpendLimitMicros: number;
+  monthlySpendUsedMicros: number; lastUsedAt: string | null;
+};
+
+export function CreateKey({ models, onCreated, suggested }: {
+  models: string[]; onCreated: (record: Key) => void; suggested?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [manual, setManual] = useState("");
+  const ids = manual.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+  const allowedModels = Array.from(new Set([...selected, ...ids]));
+  function dismiss(next: boolean) {
+    if (busy) return;
+    setOpen(next);
+    setSecret("");
+    setError("");
+    setCopied(false);
+    setManual("");
+    setSelected(suggested ? [suggested] : []);
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const data = new FormData(event.currentTarget);
+    const name = String(data.get("name")).trim();
+    if (!name) return setError("请填写密钥名称");
+    const rateLimitPerMinute = Number(data.get("rate"));
+    const monthlySpendLimitMicros = cnyYuanToMicros(Number(data.get("limit")));
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/me/keys", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, allowedModels, rateLimitPerMinute, monthlySpendLimitMicros }),
+      });
+      const result = await response.json();
+      if (!response.ok) return setError(result.error || "创建失败，请检查设置");
+      setSecret(result.key);
+      onCreated({ ...result.record, allowedModels, rateLimitPerMinute, monthlySpendLimitMicros,
+        monthlySpendUsedMicros: 0, lastUsedAt: null });
+    } catch {
+      setError("无法确认创建结果，请刷新密钥列表后再试。");
+    } finally { setBusy(false); }
+  }
+
+  return <Dialog open={open} onOpenChange={dismiss}>
+    <Button type="button" onClick={() => dismiss(true)}>创建密钥</Button>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{secret ? "密钥已创建" : "创建 API 密钥"}</DialogTitle>
+        <DialogDescription>{secret ? "完整密钥仅显示一次，请复制并妥善保存。" : "为应用创建独立凭证，方便查看用量和管理权限。"}</DialogDescription>
+      </DialogHeader>
+      {secret ? <div className="grid gap-4">
+        <code className="select-all break-all rounded-xl bg-surface p-4 text-sm">{secret}</code>
+        <Button onClick={async () => {
+          try { await navigator.clipboard.writeText(secret); setCopied(true); setError(""); }
+          catch { setError("复制失败，请选中上方密钥手动复制。"); }
+        }}>{copied ? "已复制" : "复制密钥"}</Button>
+        <Button variant="secondary" onClick={() => dismiss(false)}>我已保存</Button>
+      </div> : <form className="grid max-h-[62dvh] gap-4 overflow-y-auto p-1" onSubmit={create}>
+        <label className="grid gap-2 text-sm">名称<Input name="name" required maxLength={80} placeholder="例如，本地开发" /></label>
+        <details className="ws-disclosure">
+          <summary>权限与限额 <span>{allowedModels.length ? `已选 ${allowedModels.length} 个模型` : "默认允许全部模型"}</span></summary>
+          <div className="mt-4 grid gap-4">
+            <fieldset className="grid gap-2">
+              <legend className="mb-2 text-sm font-medium">允许的模型 · 留空允许全部</legend>
+              {models.map(model => <label key={model} className="flex items-center gap-2 break-all text-sm">
+                <input type="checkbox" checked={selected.includes(model)} onChange={e =>
+                  setSelected(e.target.checked ? [...selected, model] : selected.filter(id => id !== model))} />{model}
+              </label>)}
+            </fieldset>
+            <label className="grid gap-1 text-sm">其他模型 ID<Input name="manual" value={manual} onChange={e => setManual(e.target.value)} placeholder="多个 ID 用逗号分隔" /></label>
+            <label className="grid gap-1 text-sm">每分钟请求上限<Input name="rate" type="number" min={1} max={10000} required defaultValue={60} /></label>
+            <label className="grid gap-1 text-sm">月消费上限（元，0 为不限）<Input name="limit" type="number" min={0} step="0.01" required defaultValue={0} /></label>
+          </div>
+        </details>
+        <Button type="submit" disabled={busy}>{busy ? "创建中…" : "确认创建"}</Button>
+      </form>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </DialogContent>
+  </Dialog>;
 }
 
 export function TokenPanel({ initialKeys, models }: { initialKeys: Key[]; models: string[] }) {
   const [keys, setKeys] = useState(initialKeys);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
-
-  const revoke = async (id: string) => {
-    setRevokingId(id);
-    const res = await fetch(`/api/me/keys/${id}`, { method: "DELETE" });
-    if (res.ok)
-      setKeys((prev) => prev.map((key) => (key._id === id ? { ...key, status: "revoked" } : key)));
-    setRevokingId(null);
-  };
-
-  const formatDate = (dateStr: string | null) => {
-    if (!dateStr) return "从未使用";
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-
-    if (diffMins < 1) return "刚刚";
-    if (diffMins < 60) return `${diffMins} 分钟前`;
-    if (diffMins < 1440) return `${Math.floor(diffMins / 60)} 小时前`;
-    return date.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
-  };
-
-  const activeCount = keys.filter((k) => k.status === "active").length;
-
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-sm font-medium text-muted">
-            共 {keys.length} 个 Key
-            {activeCount > 0 && (
-              <span className="ml-2">
-                ·{" "}
-                <span className="text-success">{activeCount} 个启用中</span>
-              </span>
-            )}
-          </h2>
-        </div>
-        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-          <Button onClick={() => setCreateOpen(true)}>创建 API Key</Button>
-          <DialogContent>
-            <CreateKeyDialog
-              models={models}
-              onCreated={(record, key, rpm, monthlySpendLimitMicros) => {
-                setKeys((prev) => [
-                  {
-                    ...record,
-                    rateLimitPerMinute: rpm,
-                    monthlySpendLimitMicros,
-                    monthlySpendUsedMicros: 0,
-                    lastUsedAt: null,
-                  },
-                  ...prev,
-                ]);
-              }}
-              onClose={() => setCreateOpen(false)}
-            />
-          </DialogContent>
-        </Dialog>
-      </div>
-
-      {/* Key List */}
-      {keys.length === 0 ? (
-        /* Empty State */
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-24 text-center">
-          <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-surface">
-            <svg className="h-10 w-10 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
-            </svg>
-          </div>
-          <p className="text-lg font-semibold text-ink">还没有 API Key</p>
-          <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted">
-            创建你的第一个 Key 开始调用模型。每个 Key 可以单独设置权限和限额。
-          </p>
-          <Button className="mt-6" onClick={() => setCreateOpen(true)}>
-            创建 API Key
-          </Button>
-        </div>
-      ) : (
-<div className="divide-y divide-line rounded-lg border border-line">
-          {keys.map((key) => (
-            <div
-              key={key._id}
-              className={`group relative flex flex-wrap items-center gap-4 px-5 py-4 transition-colors ${
-                key.status === "active" ? "" : "opacity-60"
-              }`}
-            >
-              <div className="min-w-[220px] flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h3 className="text-[15px] font-semibold">{key.name}</h3>
-                  <Badge variant={key.status === "active" ? "success" : "outline"} size="sm">
-                    {key.status === "active" ? "启用" : "已吊销"}
-                  </Badge>
-                </div>
-                <code className="mt-1.5 inline-block rounded-sm border border-line bg-surface px-2 py-0.5 font-mono text-xs text-ink-2">
-                  {key.prefix}…
-                </code>
-                {key.monthlySpendLimitMicros > 0 && (
-                  <p className="mt-1.5 text-xs text-ink-2">
-                    月限额 ¥{(key.monthlySpendLimitMicros / 1000000).toFixed(2)}
-                    {key.monthlySpendUsedMicros > 0 && ` · 已用 ¥${(key.monthlySpendUsedMicros / 1000000).toFixed(2)}`}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-x-7 gap-y-2 text-right">
-                <div>
-                  <p className="font-mono text-[13.5px] font-medium tabular-nums">{key.rateLimitPerMinute}/min</p>
-                  <p className="mt-0.5 text-[11px] text-ink-2">限速</p>
-                </div>
-                <div>
-                  <p className="text-[13.5px] text-ink-2">{formatDate(key.lastUsedAt)}</p>
-                  <p className="mt-0.5 text-[11px] text-ink-2">最近调用</p>
-                </div>
-              </div>
-              {key.status === "active" && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => revoke(key._id)}
-                  disabled={revokingId === key._id}
-                  className="shrink-0 text-danger/70 opacity-0 transition-opacity group-hover:opacity-100 hover:text-danger"
-                >
-                  {revokingId === key._id ? "吊销中…" : "吊销"}
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Create Key Dialog                                                   */
-/* ------------------------------------------------------------------ */
-
-function CreateKeyDialog({
-  models,
-  onCreated,
-  onClose,
-}: {
-  models: string[];
-  onCreated: (
-    record: Key,
-    key: string,
-    rpm: number,
-    monthlySpendLimitMicros: number
-  ) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [modelsText, setModelsText] = useState("");
-  const [rpm, setRpm] = useState(60);
-  const [spendYuan, setSpendYuan] = useState(0);
-  const [newKey, setNewKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [target, setTarget] = useState<Key | null>(null);
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const copyKey = useCallback(async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* fallback */
-    }
-  }, []);
-
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const pending = useRef(false);
+  async function revoke() {
+    if (!target || pending.current) return;
+    pending.current = true;
     setBusy(true);
-    setError(null);
-    const monthlySpendLimitMicros = cnyYuanToMicros(spendYuan);
-    const res = await fetch("/api/me/keys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        allowedModels: modelsText.split(",").map((item) => item.trim()).filter(Boolean),
-        rateLimitPerMinute: rpm,
-        monthlySpendLimitMicros,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    setBusy(false);
-    if (!res.ok) return setError(json.error ?? "创建失败");
-    setNewKey(json.key);
-    onCreated(json.record, json.key, rpm, monthlySpendLimitMicros);
-    setName("");
-    setModelsText("");
-  };
-
-  /* Success view — show the new key once */
-  if (newKey) {
-    return (
-      <div>
-        <div className="mb-5 flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-success/15">
-            <svg className="h-4 w-4 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-            </svg>
-          </div>
-          <DialogTitle className="text-lg font-semibold text-ink">Key 创建成功</DialogTitle>
-        </div>
-
-        <p className="mb-4 text-sm text-muted">
-          此 Key 仅显示一次，请立即复制保存。关闭弹窗后将无法再次查看完整 Key。
-        </p>
-
-        <div className="rounded-lg border border-line bg-surface p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-medium text-muted">API Key</span>
-            <button
-              onClick={() => copyKey(newKey)}
-              className="rounded-md bg-accent px-3 py-1 text-xs font-medium text-accent-ink transition-colors hover:bg-accent/80"
-            >
-              {copied ? "已复制" : "复制"}
-            </button>
-          </div>
-          <code className="block break-all font-mono text-sm leading-relaxed text-ink">
-            {newKey}
-          </code>
-        </div>
-
-        <details className="mt-4">
-          <summary className="cursor-pointer text-sm font-medium text-muted hover:text-ink">
-            查看调用示例
-          </summary>
-          <pre className="mt-3 overflow-x-auto rounded-lg bg-dark-bg p-4 font-mono text-xs leading-relaxed text-dark-ink">
-{`curl ${apiUrl("/api/v1/chat/completions")} \\
-  -H "Authorization: Bearer ${newKey}" \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"YOUR_MODEL_ID","messages":[{"role":"user","content":"你好"}]}'`}
-          </pre>
-        </details>
-
-        <div className="mt-6 flex justify-end">
-          <DialogClose asChild>
-            <Button onClick={onClose} className="px-6">
-              完成
-            </Button>
-          </DialogClose>
-        </div>
-      </div>
-    );
+    try {
+      const response = await fetch(`/api/me/keys/${target._id}`, { method: "DELETE" });
+      if (!response.ok) return setError("吊销失败，请刷新后重试");
+      setKeys(keys.map(k => k._id === target._id ? { ...k, status: "revoked" } : k));
+      setTarget(null);
+    } catch { setError("请求失败，请刷新核实状态"); }
+    finally { pending.current = false; setBusy(false); }
   }
-
-  /* Form view */
-  return (
-    <form onSubmit={create}>
-      <DialogHeader>
-        <DialogTitle className="text-lg font-semibold text-ink">创建 API Key</DialogTitle>
-        <DialogDescription className="text-sm text-muted">
-          配置权限和限额后即可使用
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="space-y-5">
-        {/* Name */}
-        <label className="block space-y-2">
-          <span className="text-sm font-medium text-ink-2">名称</span>
-          <Input
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="例如：本地开发、生产环境"
-          />
-        </label>
-
-        {/* Allowed Models */}
-        <label className="block space-y-2">
-          <span className="text-sm font-medium text-ink-2">
-            允许模型{" "}
-            <span className="font-normal text-muted">(逗号分隔，留空=全部)</span>
-          </span>
-          <Input
-            value={modelsText}
-            onChange={(e) => setModelsText(e.target.value)}
-            placeholder="模型 ID，多个用逗号分隔"
-            className="font-mono text-sm"
-          />
-        </label>
-
-        {/* Rate Limit & Spend Limit */}
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <span className="block text-sm font-medium text-ink-2">限速（次/分）</span>
-            <Input
-              type="number"
-              min="1"
-              value={rpm}
-              onChange={(e) => setRpm(Number(e.target.value))}
-              className="mt-2"
-            />
-          </div>
-          <div className="space-y-2">
-            <span className="block text-sm font-medium text-ink-2">月消费上限（元）</span>
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              value={spendYuan}
-              onChange={(e) => setSpendYuan(Number(e.target.value))}
-              className="mt-2"
-            />
-            <span className="mt-1.5 block text-xs text-muted">0 = 不限</span>
-          </div>
-        </div>
-
-        {/* Available models */}
-        {models.length > 0 && (
-          <div>
-            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted">
-              可用模型
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {models.slice(0, 8).map((model) => (
-                <span
-                  key={model}
-                  className="inline-block rounded-full bg-surface px-2.5 py-1 font-mono text-xs text-muted"
-                >
-                  {model}
-                </span>
-              ))}
-              {models.length > 8 && (
-                <span className="inline-flex items-center rounded-full bg-surface px-2.5 py-1 text-xs text-muted">
-                  +{models.length - 8} 更多
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Error */}
-        {error && (
-          <div className="rounded-lg bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>
-        )}
+  return <section className="ws-panel">
+    <div className="ws-between">
+      <h2>我的密钥 · {keys.filter(k => k.status === "active").length} 个可用</h2>
+      <CreateKey models={models} onCreated={k => setKeys(prev => [k, ...prev])} />
+    </div>
+    {!keys.length && <p className="ws-empty">还没有密钥。创建后可回到概览复制调用示例。</p>}
+    {keys.map(k => <div className="ws-list-row" key={k._id}>
+      <div className="min-w-0 flex-1 break-all"><strong>{k.name}</strong><small>{k.prefix}… · {k.allowedModels.length ? k.allowedModels.join("、") : "全部模型"}</small>
+        <small>每分钟 {k.rateLimitPerMinute} 次 · 本月已用 {cnyMicrosLabel(k.monthlySpendUsedMicros)} · {k.monthlySpendLimitMicros ? "上限 "+cnyMicrosLabel(k.monthlySpendLimitMicros,2) : "无月限额"}</small>
+        <small>{k.lastUsedAt ? "最近调用 "+new Date(k.lastUsedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "从未使用"}</small>
       </div>
-
-      <div className="mt-6 flex justify-end gap-2">
-        <DialogClose asChild>
-          <Button type="button" variant="secondary">
-            取消
-          </Button>
-        </DialogClose>
-        <Button type="submit" disabled={busy} className="px-6">
-          {busy ? (
-            <span className="flex items-center gap-2">
-              <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              创建中…
-            </span>
-          ) : (
-            "创建 Key"
-          )}
-        </Button>
-      </div>
-    </form>
-  );
+      {k.status === "active" ? <>
+        <Link className="ws-link" href={`/dashboard?keyId=${k._id}`}>使用</Link>
+        <button className="text-sm text-danger" onClick={() => { setTarget(k); setError(""); }}>吊销</button>
+      </> : <span className="text-sm text-muted">已吊销</span>}
+    </div>)}
+    <Dialog open={!!target} onOpenChange={open => { if (!open && !busy) setTarget(null); }}>
+      <DialogContent><DialogHeader><DialogTitle>确认吊销「{target?.name}」？</DialogTitle>
+        <DialogDescription>依赖这把密钥的应用将立即无法调用，操作无法撤回。</DialogDescription></DialogHeader>
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        <Button variant="danger" disabled={busy} onClick={revoke}>确认吊销</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => setTarget(null)}>取消</Button>
+      </DialogContent>
+    </Dialog>
+  </section>;
 }

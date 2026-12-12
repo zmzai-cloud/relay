@@ -42,7 +42,7 @@ export default async function ModelDetailPage({ params }: { params: Promise<{ mo
           title={model.model}
           monoTitle
           description="以下为对应渠道每 1K token 的人民币实际单价；自动切换渠道时，最终费用按实际使用的渠道计算。"
-          actions={<><Badge variant="outline" size="sm">渠道 {channel}</Badge><Badge variant={model.available ? "success" : "warning"} size="sm">{model.available ? "可路由" : "暂不可用"}</Badge></>}
+          actions={<>{model.available && <Link className="ws-primary" href={`/dashboard?model=${encodeURIComponent(model.model)}`}>使用模型</Link>}<Badge variant="outline" size="sm">渠道 {channel}</Badge><Badge variant={model.available ? "success" : "warning"} size="sm">{model.available ? "可路由" : "暂不可用"}</Badge></>}
         />
       </div>
 

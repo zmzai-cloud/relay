@@ -16,6 +16,8 @@ function choosePreset(name: string) {
 
 it("fills the channel endpoint without carrying over credentials or overwriting custom mappings", () => {
   render(<ChannelAdminPanel initialChannels={[]} />);
+  expect(screen.queryByLabelText("渠道预设")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "添加渠道" }));
   choosePreset("DeepSeek");
   const name = screen.getByLabelText<HTMLInputElement>("名称");
   const url = screen.getByLabelText<HTMLInputElement>("Base URL");

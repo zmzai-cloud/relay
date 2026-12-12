@@ -27,6 +27,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: "订单审核失败", code: "ORDER_REVIEW_FAILED" }, { status: 500 });
     }
     const messages: Record<string, string> = {
+      ORDER_PAYMENT_MISMATCH: "实收金额与订单不符，未入账",
       ORDER_NOT_FOUND: "订单不存在",
       ORDER_ONLINE_ONLY: "在线订单由支付平台自动确认，不能人工审核",
       ORDER_NOT_SUBMITTED: "订单已处理，不能重复审核",

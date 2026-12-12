@@ -27,6 +27,7 @@ export interface BalanceLedgerRecord {
   amountMicros: number;
   balanceBeforeMicros: number;
   balanceAfterMicros: number;
+  orderId?: Types.ObjectId;
   usageId: Types.ObjectId | null;
   operatorUserId: Types.ObjectId | null;
   note: string | null;
@@ -40,10 +41,15 @@ const ledgerSchema = new Schema<BalanceLedgerRecord>({
   amountMicros: { type: Number, required: true },
   balanceBeforeMicros: { type: Number, required: true, min: 0 },
   balanceAfterMicros: { type: Number, required: true, min: 0 },
+  orderId: { type: Schema.Types.ObjectId, ref: "WalletOrder" },
   usageId: { type: Schema.Types.ObjectId, ref: "Usage", default: null },
   operatorUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
   note: { type: String, default: null, maxlength: 500 },
 }, { strict: "throw", timestamps: true });
+ledgerSchema.index({ orderId: 1 }, {
+  unique: true,
+  partialFilterExpression: { orderId: { $type: "objectId" }, kind: "purchase_credit" },
+});
 ledgerSchema.index({ userId: 1, createdAt: -1 });
 
 export const BalanceLedgerModel =

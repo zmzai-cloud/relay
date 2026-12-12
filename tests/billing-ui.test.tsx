@@ -185,3 +185,38 @@ describe("充值与订单", () => {
     expect(screen.queryByText(/订单加载失败/)).toBeNull();
   });
 });
+
+it("人工核销后立即复查到账，异常原因可见", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ status: "completed" }))
+    .mockResolvedValueOnce(Response.json({ orders: [{ ...order, status: "completed", creditIssues: ["缺少余额流水"] }] })));
+  render(<OrderAdminPanel initialOrders={[order]} />);
+  fireEvent.click(screen.getByRole("button", { name: "确认收款并开通" }));
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认入账" }));
+  expect(await screen.findByText(/内部对账异常 · 缺少余额流水/)).toBeTruthy();
+});
+
+it("先选额度再确认，提交时只使用选中的商品", async () => {
+  const fetcher = vi.fn(async (_url:string, init?:RequestInit) => init?.method === "POST"
+    ? Response.json({order}) : Response.json({ orders: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<BillingPanel products={[...products,{id:"plus",name:"开发额度",creditMicros:5_000_000,paymentAmountFen:4000}]} />);
+  await screen.findByText(/暂无申请记录/);
+  fireEvent.click(screen.getByRole("radio",{name:/开发额度/}));
+  expect(fetcher.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"申请充值"}));
+  await waitFor(()=>expect(fetcher.mock.calls.find(([,init])=>init?.method==="POST")?.[1]?.body).toContain('"plus"'));
+});
+
+it("驳回必须填原因，取消后不提交也不沿用备注", () => {
+  vi.stubGlobal("fetch", vi.fn());
+  render(<OrderAdminPanel initialOrders={[order]} />);
+  fireEvent.click(screen.getByRole("button", { name: "驳回申请" }));
+  expect(screen.getByRole("button", { name: "确认驳回" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.change(screen.getByLabelText("驳回原因（必填）"), { target: { value: "未收到款" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认收款并开通" }));
+  expect(screen.queryByDisplayValue("未收到款")).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});

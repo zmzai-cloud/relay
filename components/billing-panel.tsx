@@ -55,6 +55,8 @@ type BillingPanelProps = {
 
 export function BillingPanel({ products, paymentProvider = "manual", returnOrderNo, cancelled }: BillingPanelProps) {
   const router = useRouter();
+  const [productId, setProductId] = useState(products[0]?.id);
+  const chosen = products.find(item => item.id === productId) ?? products[0];
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [method, setMethod] = useState<"wechat" | "alipay">("wechat");
@@ -193,8 +195,8 @@ export function BillingPanel({ products, paymentProvider = "manual", returnOrder
         </section>
       ) : null}
       {loadError ? <p role="alert" className="text-sm text-danger">订单状态暂时无法更新，请刷新订单。</p> : null}
-      <section>
-        <h2 className="text-lg font-semibold">额度包</h2>
+      <section className="ws-panel">
+        <h2>选择充值金额</h2>
         {paymentProvider === "epay" ? (
           <fieldset disabled={busy} className="mt-4 flex flex-wrap gap-4 text-sm">
             <legend className="sr-only">支付方式</legend>
@@ -206,26 +208,23 @@ export function BillingPanel({ products, paymentProvider = "manual", returnOrder
             ))}
           </fieldset>
         ) : null}
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {products.map((product) => (
-            <div key={product.id} className="flex flex-col rounded-xl border border-line bg-bg p-5 transition-all duration-200 hover:border-line-strong hover:shadow-md">
-              <p className="font-medium text-ink">{product.name}</p>
-              <div className="mt-4 flex items-end justify-between border-t border-line pt-4">
-                <div>
-                  <p className="text-xs text-muted">到账额度</p>
-                  <p className="mt-1 font-mono text-2xl font-semibold text-ink">{cnyMicrosLabel(product.creditMicros, 2)}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-xs text-muted">支付</p>
-                  <p className="mt-1 font-mono text-lg font-medium text-ink-2">{cnyFenLabel(product.paymentAmountFen)}</p>
-                </div>
-              </div>
-              <Button type="button" size="sm" className="mt-4" disabled={busy || loading} onClick={() => apply(product.id)}>
-                {paymentProvider === "stripe" ? "通过 Stripe 支付" : online ? "前往支付" : "申请充值"}
-              </Button>
-            </div>
-          ))}
-        </div>
+        <fieldset className="ws-products" disabled={busy}>
+          <legend className="sr-only">选择额度包</legend>
+          {products.map(product => <label key={product.id}>
+            <input type="radio" name="product" checked={chosen?.id === product.id} onChange={() => setProductId(product.id)} />
+            <strong>{cnyFenLabel(product.paymentAmountFen)}</strong>
+            <span>{product.name}</span>
+          </label>)}
+        </fieldset>
+        {chosen ? <>
+          <div className="ws-between mt-5 flex-wrap">
+            <div>实付 <b>{cnyFenLabel(chosen.paymentAmountFen)}</b> · 到账 <b>{cnyMicrosLabel(chosen.creditMicros, 2)}</b></div>
+            <Button type="button" disabled={busy || loading} onClick={() => apply(chosen.id)}>
+              {paymentProvider === "stripe" ? "通过 Stripe 支付" : online ? "前往支付" : "申请充值"}
+            </Button>
+          </div>
+          {!online && <small>申请后将生成 5 分钟有效的申请码，管理员确认收款后到账。</small>}
+        </> : <p className="ws-empty">暂时没有可用的额度包</p>}
         {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
       </section>
 

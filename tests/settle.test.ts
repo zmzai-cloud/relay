@@ -188,3 +188,14 @@ describe("online settlement", () => {
     expect(await BalanceLedgerModel.countDocuments()).toBe(1);
   });
 });
+
+it("人工复核显式填写的实收金额不符时不发放余额", async () => {
+  const id = String((await WalletOrderModel.create(order))._id);
+  const request = new NextRequest("https://example.com/api/admin/orders/" + id, {
+    method: "PATCH", body: JSON.stringify({ action: "approve", paidAmountFen: 1 }),
+  });
+  const response = await review(request, { params: Promise.resolve({ id }) });
+  expect(response.status).toBe(409);
+  expect(await BalanceLedgerModel.countDocuments()).toBe(0);
+  expect(await WalletOrderModel.findById(id)).toMatchObject({ status: "pending" });
+});

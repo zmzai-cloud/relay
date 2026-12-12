@@ -117,7 +117,7 @@ export default async function ActivityPage() {
           </div>
         </div>
       ) : null}
-      <div className="mt-6 grid gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
+      <div className="mt-6 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
         <div>
           <h2 className="mb-3 text-lg font-semibold">调用</h2>
           <div className="overflow-x-auto rounded-lg border border-line">

@@ -105,6 +105,29 @@ curl http://localhost:3000/v1/chat/completions \
 将余额、账本、对账和审计写入同一事务。更换收款渠道时，请保留原渠道凭据和回调端点，
 直到在途订单处理完毕。
 
+### 到账核对
+
+没有支付商户时保留默认的 `PAYMENT_PROVIDER=manual`。管理员先在微信或支付宝中核实实收金额，
+再到 `/admin/orders` 按申请码核销。页面对列表内已完成的订单批量比对收款记录、入账流水和余额增量。
+在线订单还会核对平台交易号。内部对账不查询支付平台的结算账单，发现差异请先核对原始交易，避免重复加款。
+
+### 智能调度
+
+在 `/admin/channels` 为同一个公开模型添加多个启用渠道。指定渠道的请求仍然直连，
+自动路由先排除冷却渠道，按优先级数字从小到大尝试。将可相互替换的渠道设为相同优先级即可参与智能调度。
+
+- 评分权重为成功率 65%、成功请求平均耗时 20%、预计成本 15%。每个渠道和模型使用最近一小时内至多 100 次尝试。
+  新渠道以 5 次、成功率 90%、平均耗时 3 秒作为初始估计。客户端参数错误不计入失败样本。
+- 统计缓存 30 秒，读取失败时沿用原顺序。更换密钥、上游地址或模型映射后重新积累样本。
+- 按请求预估输入量、输出上限和有效成本报价比较成本，模型报价优先。未配置成本的渠道不获得成本加分。
+  仍按候选渠道最高执行倍率预留，按实际命中渠道和真实用量结算。
+
+### 运营分析
+
+管理员在 `/admin/profit` 查看用户留存、每日模型毛利和渠道成本排行。近 7 天或 30 天按北京时间自然日计算，含今天截至当前的调用。
+留存率为上一等长周期中本期再次调用的用户数除以上期活跃用户数。活跃要求至少一次已结算调用。
+成本未知的调用保留收入和用量，毛利及毛利率仅使用成本已知的调用。排行中的成本是累计上游成本。
+
 ## 与 one-api / new-api 的差异
 
 同类开源项目（one-api / new-api）已验证这个品类；Relay 的不同点：
@@ -131,6 +154,7 @@ CI（`.github/workflows/docker.yml`）每次 push 会做完整的容器级验证
 ## Roadmap
 
 - [x] 在线支付（易支付 V2 / Stripe Checkout）
+- [x] 同优先级渠道智能调度与运营分析
 - [ ] 邮件通知（余额告警 / 订单）
 - [ ] 多管理员 RBAC
 - [x] 上游渠道预设库（常用供应商一键模板）
@@ -148,7 +172,7 @@ CI（`.github/workflows/docker.yml`）每次 push 会做完整的容器级验证
 - **OpenAI-compatible**: `/v1/chat/completions` (SSE streaming) and a
   `/v1/responses` compatibility layer — point any OpenAI SDK at it.
 - **Multi-channel routing**: priority-based failover with per-model health
-  isolation, cooldowns and recovery probes.
+  isolation, cooldowns, recovery probes and same-priority ranking by success rate, latency and cost.
 - **Token-level billing**: reservation → settlement, per-model pricing,
   ledger and margin reports (revenue / upstream cost / margin).
 - **API keys**: scoping, rate limits, monthly spend caps, revocation.

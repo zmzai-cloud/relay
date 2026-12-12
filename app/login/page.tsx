@@ -22,9 +22,11 @@ export default async function LoginPage({ searchParams }: {
     redirect(loginUrl("/dashboard"));
   }
   const { next } = await searchParams;
-  // 仅接受充值页生成的站内回跳路径，忽略任意外部链接或额外参数。
-  const returnTo = typeof next === "string" && /^\/dashboard\/billing(?:\?orderNo=[A-Za-z0-9_-]{1,40}(?:&cancelled=1)?)?$/.test(next)
-    ? next
+  // 仅接受充值页或模型详情生成的站内回跳路径，忽略任意外部链接或额外参数。
+  const returnTo = typeof next === "string" && (
+    /^\/dashboard\/billing(?:\?orderNo=[A-Za-z0-9_-]{1,40}(?:&cancelled=1)?)?$/.test(next) ||
+    /^\/dashboard\?model=[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(next)
+  ) ? next
     : undefined;
   const user = await getCurrentUser();
   if (user) redirect(returnTo ?? (user.role === "admin" ? "/admin" : "/dashboard"));

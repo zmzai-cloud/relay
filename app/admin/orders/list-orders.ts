@@ -1,6 +1,7 @@
 import { UserModel } from "@zmzai/db";
 import { getServerEnv } from "@/config/env";
 import { getLocalUserModel } from "@/providers/auth/local/user-model";
+import { checkCredits } from "@/providers/billing/payment/check-credits";
 import { orderStatus } from "@/providers/billing/payment/order-status";
 import { connectMongo } from "@/providers/database/mongodb/connection";
 import { WalletOrderModel, type WalletOrderStatus } from "@/providers/database/mongodb/models/wallet-order";
@@ -22,10 +23,12 @@ export async function listAdminOrders(status?: WalletOrderStatus, claimKey?: str
   const users = getServerEnv().AUTH_PROVIDER === "local"
     ? await (await getLocalUserModel()).find(filter).select("name email").lean()
     : await UserModel.find(filter).select("name email").lean();
+  const checks = await checkCredits(orders);
   const userMap = new Map(users.map((user) => [String(user._id), { name: user.name, email: user.email }]));
   return orders.map((order) => ({
     ...order,
     status: orderStatus(order),
+    creditIssues: checks.get(order.orderNo),
     user: userMap.get(String(order.userId)) ?? null,
   }));
 }
