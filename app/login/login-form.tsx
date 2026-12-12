@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export function LoginForm() {
+export function LoginForm({ returnTo }: { returnTo?: string }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,7 +25,7 @@ export function LoginForm() {
       setError(json.error ?? "登录失败");
       return;
     }
-    router.push(json.user?.role === "admin" ? "/admin" : "/dashboard");
+    router.push(returnTo ?? (json.user?.role === "admin" ? "/admin" : "/dashboard"));
     router.refresh();
   }
 

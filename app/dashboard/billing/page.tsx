@@ -10,12 +10,23 @@ import { ensureWelcomeCredit } from "@/providers/billing/onboarding";
 import { getWalletProducts } from "@/providers/billing/wallet-products";
 import { cnyMicrosLabel } from "@/providers/billing/currency";
 import { loginUrl } from "@/config/site-origin";
+import { getServerEnv } from "@/config/env";
 
 export const dynamic = "force-dynamic";
 
-export default async function BillingPage() {
+export default async function BillingPage({ searchParams }: {
+  searchParams: Promise<{ orderNo?: string | string[]; cancelled?: string | string[] }>;
+}) {
+  const { orderNo, cancelled } = await searchParams;
+  const returnOrderNo = typeof orderNo === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(orderNo) ? orderNo : undefined;
   const user = await getCurrentUser();
-  if (!user) redirect(loginUrl("/dashboard/billing"));
+  if (!user) {
+    const query = returnOrderNo ? `?orderNo=${returnOrderNo}${cancelled === "1" ? "&cancelled=1" : ""}` : "";
+    const target = `/dashboard/billing${query}`;
+    if (getServerEnv().AUTH_PROVIDER === "local") redirect(`/login?next=${encodeURIComponent(target)}`);
+    redirect(loginUrl(target));
+  }
+  const paymentProvider = getServerEnv().PAYMENT_PROVIDER;
   await connectMongo();
   await ensureWelcomeCredit(user.id);
   const account = await BalanceAccountModel.findOne({ userId: user.id }).lean();
@@ -49,7 +60,7 @@ export default async function BillingPage() {
         ) : null}
       </div>
 
-      <div className="mt-10">
+      {paymentProvider === "manual" ? <div className="mt-10">
         <SectHead title="充值流程" />
         <ol className="mt-4 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
           {steps.map(([title, description], index) => (
@@ -60,10 +71,10 @@ export default async function BillingPage() {
             </li>
           ))}
         </ol>
-      </div>
+      </div> : null}
 
       <div className="mt-10">
-        <BillingPanel products={products} />
+        <BillingPanel products={products} paymentProvider={paymentProvider} returnOrderNo={returnOrderNo} cancelled={cancelled === "1"} />
       </div>
     </RelayShell>
   );

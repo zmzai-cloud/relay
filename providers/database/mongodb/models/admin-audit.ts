@@ -1,8 +1,22 @@
 import { model, models, Schema, type Model, type Types } from "mongoose";
 
-export interface AdminAuditRecord { operatorUserId: Types.ObjectId; resourceType: string; resourceId: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; reason: string | null; createdAt: Date; updatedAt: Date; }
+export interface AdminAuditRecord {
+  operatorUserId: Types.ObjectId | null;
+  paymentProvider?: "epay" | "stripe";
+  resourceType: string;
+  resourceId: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 const schema = new Schema<AdminAuditRecord>({
-  operatorUserId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  operatorUserId: {
+    type: Schema.Types.ObjectId, ref: "User", index: true, default: null,
+    required(this: AdminAuditRecord) { return this.resourceType !== "wallet_order" || !this.paymentProvider; },
+  },
+  paymentProvider: { type: String, enum: ["epay", "stripe"] },
   resourceType: { type: String, required: true, maxlength: 80 },
   resourceId: { type: String, required: true, maxlength: 128 },
   before: { type: Schema.Types.Mixed, default: null },

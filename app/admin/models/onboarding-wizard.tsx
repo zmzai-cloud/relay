@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
+import { ChannelPresetSelect } from "@/app/admin/channel-preset-select";
 import {healthLabels as label} from "@/providers/channels/health-labels";
 import {OFFICIAL_PRICES} from "@/providers/catalog/official-prices";
 import {perMillionToMicrosPerThousand,previewPrice} from "@/providers/catalog/price-preview";
@@ -28,20 +29,87 @@ export function OnboardingWizard({channels,existingModels}:{channels:Channel[];e
  async function refreshDrafts(){try{const data=await request("/api/admin/onboarding");setDrafts(data.drafts??[])}catch{}}
  useEffect(()=>{if(open)void refreshDrafts()},[open]);
  function mark(){setDirty(true);setMessage("");setReview(null)}
+ const canKeepKey = draft?.payload.channel.kind === "new" && draft.payload.channel.baseUrl === baseUrl;
+ const missingKey = channelId === "new" && !canKeepKey && !apiKey.trim();
+ function changeUpstream(nextName: string, nextUrl: string) {
+  setName(nextName);
+  setBaseUrl(nextUrl);
+  setApiKey("");
+  setModels([]);
+  setError("");
+  mark();
+ }
  function add(id:string){const trimmed=id.trim();if(!trimmed)return;if(rows.some(r=>r.upstreamModel===trimmed)){setError("该上游模型已添加");return}setRows(prev=>[...prev,newRow(trimmed,knownModels)]);setManual("");setError("");mark()}
  function fillOfficial(index:number){const row=rows[index],official=OFFICIAL_PRICES[row.publicModel],factor=Number(row.factor);if(!official||!Number.isFinite(factor)||factor<=0){setError("该模型没有可用的官方价或倍率无效，请手动填写");return}setRows(prev=>prev.map((r,j)=>j===index?{...r,input:String(official.inputCnyPer1M*factor),output:String(official.outputCnyPer1M*factor),cacheRead:String((official.cacheReadCnyPer1M??0)*factor),cacheWrite:String((official.cacheWriteCnyPer1M??0)*factor),maxInput:String(official.maxInputTokens),maxOutput:String(official.maxOutputTokens)}:r));setError("");mark()}
  function edit(index:number,key:keyof Row,value:string){setRows(prev=>prev.map((r,i)=>{if(i!==index)return r;if(key==="publicModel"&&r.mode==="existing"){const found=knownModels.find(p=>p.model===value);return found?{...r,publicModel:value,input:yuan(found.inputPricePer1kMicros),output:yuan(found.outputPricePer1kMicros),cacheRead:yuan(found.cacheReadPricePer1kMicros),cacheWrite:yuan(found.cacheWritePricePer1kMicros),maxInput:String(found.maxInputTokens),maxOutput:String(found.maxOutputTokens)}:{...r,publicModel:value,input:"",output:"",cacheRead:"",cacheWrite:""}}return {...r,[key]:value}}));mark()}
- async function discover(){setBusy(true);setError("");try{if(channelId==="new"&&draft&&!apiKey&&dirty)throw new Error("请先保存修改后的草稿再读取模型");const body=channelId==="new"?(draft&&!apiKey?{kind:"draft",id:draft.id}:{kind:"new",baseUrl,apiKey}):{kind:"existing",id:channelId};const data=await request("/api/admin/onboarding/models",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});setModels(data.models);if(!data.models.length)setError("上游没有返回模型，请手动添加")}catch(e){setError(e instanceof Error?e.message:"无法读取，可以手动添加")}finally{setBusy(false)}}
- function restore(d:Draft){setDraft(d);setChannelId(d.payload.channel.kind==="new"?"new":d.payload.channel.id!);setName(d.payload.channel.name??"");setBaseUrl(d.payload.channel.baseUrl??"");setApiKey("");setRows(d.payload.models.map(restoreRow));setDirty(false);setError("");setMessage("已载入草稿");setOpen(true)}
- async function save(){setBusy(true);setError("");try{const channel=channelId==="new"?{kind:"new" as const,name,baseUrl,apiKey}:{kind:"existing" as const,id:channelId};const payload=makePayload(rows,channel,knownModels);const url=draft?`/api/admin/onboarding/${draft.id}`:"/api/admin/onboarding";const data=await request(url,{method:draft?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(draft?{revision:draft.revision,input:payload}:payload)});setDraft({...data.draft,probes:[]});setApiKey("");setDirty(false);setMessage("草稿已保存，可以逐个测试模型");await refreshDrafts()}catch(e){setError(e instanceof Error?e.message:"保存失败")}finally{setBusy(false)}}
+ async function discover() {
+  if (missingKey) return setError("请填写当前上游的密钥");
+  setBusy(true);
+  setError("");
+  try {
+   if (channelId === "new" && draft && !apiKey && dirty) throw new Error("请先保存修改后的草稿再读取模型");
+   const body = channelId !== "new" ? { kind: "existing", id: channelId }
+    : draft && !apiKey ? { kind: "draft", id: draft.id }
+    : { kind: "new", baseUrl, apiKey };
+   const data = await request("/api/admin/onboarding/models", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+   });
+   setModels(data.models);
+   if (!data.models.length) setError("上游没有返回模型，请手动添加");
+  } catch (e) {
+   setError(e instanceof Error ? e.message : "无法读取，可以手动添加");
+  } finally {
+   setBusy(false);
+  }
+ }
+ function restore(d:Draft){setDraft(d);setChannelId(d.payload.channel.kind==="new"?"new":d.payload.channel.id!);setName(d.payload.channel.name??"");setBaseUrl(d.payload.channel.baseUrl??"");setApiKey("");setModels([]);setRows(d.payload.models.map(restoreRow));setDirty(false);setError("");setMessage("已载入草稿");setOpen(true)}
+ async function save() {
+  if (missingKey) return setError("请填写当前上游的密钥");
+  setBusy(true);
+  setError("");
+  try {
+   const channel = channelId === "new" ? { kind: "new" as const, name, baseUrl, apiKey } : { kind: "existing" as const, id: channelId };
+   const payload = makePayload(rows, channel, knownModels);
+   const url = draft ? `/api/admin/onboarding/${draft.id}` : "/api/admin/onboarding";
+   const data = await request(url, {
+    method: draft ? "PATCH" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(draft ? { revision: draft.revision, input: payload } : payload),
+   });
+   setDraft({ ...data.draft, probes: [] });
+   setApiKey("");
+   setDirty(false);
+   setMessage("草稿已保存，可以逐个测试模型");
+   await refreshDrafts();
+  } catch (e) {
+   setError(e instanceof Error ? e.message : "保存失败");
+  } finally {
+   setBusy(false);
+  }
+ }
  async function test(model:string){if(!draft||dirty){setError("请先保存草稿，再测试模型");return}setBusy(true);setError("");try{const data=await request(`/api/admin/onboarding/${draft.id}/test`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:draft.revision,model})});setDraft(prev=>prev?{...prev,probes:[...(prev.probes??[]).filter(p=>p.model!==model),{model,...data.result}]}:prev)}catch(e){setError(e instanceof Error?e.message:"测试失败")}finally{setBusy(false)}}
  async function inspect(){if(!draft)return;if(dirty&&!window.confirm("存在未保存的修改。检查线上变化将以已保存的草稿为准，继续吗？"))return;setBusy(true);setError("");try{const data=await request(`/api/admin/onboarding/${draft.id}/rebase?revision=${draft.revision}`);setReview(data.review)}catch(e){setError(e instanceof Error?e.message:"检查失败")}finally{setBusy(false)}}
  async function applyReview(){if(!draft||!review)return;setBusy(true);setError("");try{const data=await request(`/api/admin/onboarding/${draft.id}/rebase`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:draft.revision,token:review.token,acknowledge:true})});setKnownModels(prev=>{const updates=review.models.filter(m=>m.currentPrice).map(m=>({model:m.model,...m.currentPrice!}));return [...prev.filter(p=>!updates.some(u=>u.model===p.model)),...updates]});restore({...data.draft,probes:[]});setReview(null);setMessage("已更新草稿，请检查价格并重新测试")}catch(e){setError(e instanceof Error?e.message:"更新失败")}finally{setBusy(false)}}
  async function publish(){if(!draft||dirty){setError("请先保存最新草稿");return}if(!rows.length){setError("请至少添加一个模型");return}if(rows.some(r=>r.input.trim()===""||r.output.trim()==="")){setError("请填写输入及输出价格");return}const untested=rows.filter(r=>!draft.probes?.some(p=>p.model===r.publicModel&&p.ok&&!p.stale));if(!window.confirm(untested.length?`以下模型尚未通过测试：${untested.map(r=>r.publicModel).join("、")}。仍要上线吗？`:`确认上线 ${rows.length} 个模型？`))return;setBusy(true);setError("");try{await request(`/api/admin/onboarding/${draft.id}/publish`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:draft.revision,acceptUntested:untested.length>0})});setMessage("上线成功，刷新页面即可查看");setDraft(null);setRows([]);setDirty(true);await refreshDrafts()}catch(e){setError(e instanceof Error?e.message:"上线失败")}finally{setBusy(false)}}
  return <section className="mt-8 rounded-xl border border-line bg-surface p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-xs text-accent">MODEL ONBOARDING / 模型接入</p><h2 className="mt-2 text-xl font-semibold">从渠道到上线，一处完成</h2><p className="mt-1 text-sm text-muted">选择渠道、设置价格、逐个测试，再确认上线。</p></div><button type="button" onClick={()=>setOpen(v=>!v)} className="rounded bg-accent px-4 py-2 text-sm font-semibold text-bg">{open?"收起向导":"添加模型"}</button></div>
  {open?<div className="mt-6 grid gap-6"><div className="rounded-lg border border-line bg-bg p-4"><h3 className="font-semibold">01 · 选择渠道</h3>{drafts.length?<div className="mt-3"><label className="text-sm">恢复草稿 <select className={field} defaultValue="" onChange={e=>{const id=e.target.value;if(id)void request(`/api/admin/onboarding/${id}`).then(data=>restore(data.draft)).catch(e=>setError(e instanceof Error?e.message:"草稿读取失败"))}}><option value="">选择已有草稿</option>{drafts.map(d=><option key={d.id} value={d.id}>{d.payload.channel.name??channels.find(c=>c.id===d.payload.channel.id)?.name??"渠道"} · {d.payload.models.map(m=>m.publicModel).join(", ")}</option>)}</select></label></div>:null}
- <label className="mt-3 block text-sm">选择渠道<select aria-label="选择渠道" className={field} value={channelId} onChange={e=>{setChannelId(e.target.value);mark()}}>{channels.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="new">新增渠道</option></select></label>
- {channelId==="new"?<div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">渠道名称<input aria-label="渠道名称" className={field} value={name} onChange={e=>{setName(e.target.value);mark()}} /></label><label className="text-sm">上游地址<input aria-label="上游地址" className={field} value={baseUrl} onChange={e=>{setBaseUrl(e.target.value);mark()}} placeholder="https://.../v1" /></label><label className="text-sm sm:col-span-2">上游 API Key<input aria-label="上游 API Key" type="password" autoComplete="new-password" className={field} value={apiKey} onChange={e=>{setApiKey(e.target.value);mark()}} placeholder={draft?"已保存；留空可保留":"输入上游密钥"} /></label></div>:null}</div>
+ <label className="mt-3 block text-sm">选择渠道<select aria-label="选择渠道" className={field} disabled={busy} value={channelId} onChange={e=>{setChannelId(e.target.value);setModels([]);setApiKey("");mark()}}>{channels.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}<option value="new">新增渠道</option></select></label>
+ {channelId === "new" && (
+  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+   <div className="sm:col-span-2">
+    <ChannelPresetSelect name={name} baseUrl={baseUrl} disabled={busy} onApply={changeUpstream} />
+   </div>
+   <label className="text-sm">渠道名称
+    <input aria-label="渠道名称" className={field} value={name} onChange={e=>{setName(e.target.value);mark()}} />
+   </label>
+   <label className="text-sm">上游地址
+    <input aria-label="上游地址" className={field} value={baseUrl} disabled={busy} onChange={e=>changeUpstream(name,e.target.value)} placeholder="https://.../v1" />
+   </label>
+   <label className="text-sm sm:col-span-2">上游 API Key
+    <input aria-label="上游 API Key" type="password" autoComplete="new-password" className={field} value={apiKey} disabled={busy} onChange={e=>{setApiKey(e.target.value);setModels([]);mark()}} placeholder={canKeepKey?"留空保留已保存的密钥":"输入上游密钥"} />
+   </label>
+  </div>
+ )}</div>
  <div className="rounded-lg border border-line bg-bg p-4"><h3 className="font-semibold">02 · 添加模型</h3><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={discover} className="rounded border border-line px-3 py-2 text-sm">读取上游模型</button><input aria-label="手动输入上游模型" className={`${field} max-w-xs`} value={manual} onChange={e=>setManual(e.target.value)} placeholder="输入上游模型 ID"/><button type="button" onClick={()=>add(manual)} className="rounded border border-line px-3 py-2 text-sm">添加</button></div>{models.length?<div className="mt-3 flex max-h-36 flex-wrap gap-2 overflow-auto">{models.map(m=><button key={m} type="button" onClick={()=>add(m)} className="rounded border border-line px-2 py-1 font-mono text-xs">+ {m}</button>)}</div>:null}</div>
  {rows.map((row,i)=>{let preview="";try{if(row.input!==""&&row.output!==""){const p=previewPrice({price:{inputPricePer1kMicros:perMillionToMicrosPerThousand(Number(row.input)),outputPricePer1kMicros:perMillionToMicrosPerThousand(Number(row.output)),cacheReadPricePer1kMicros:perMillionToMicrosPerThousand(Number(row.cacheRead||0)),cacheWritePricePer1kMicros:perMillionToMicrosPerThousand(Number(row.cacheWrite||0))},multiplier,cost:{inputCostPer1kTokensMicros:row.costInput===""?null:perMillionToMicrosPerThousand(Number(row.costInput)),outputCostPer1kTokensMicros:row.costOutput===""?null:perMillionToMicrosPerThousand(Number(row.costOutput)),cacheReadCostPer1kTokensMicros:row.costRead===""?null:perMillionToMicrosPerThousand(Number(row.costRead)),cacheWriteCostPer1kTokensMicros:row.costWrite===""?null:perMillionToMicrosPerThousand(Number(row.costWrite))}});const margin=(v:number|null)=>v===null?"未知":`${(v*100).toFixed(1)}%`;preview=`实际售价 / 百万：输入 ¥${yuan(p.prices.inputPricePer1kMicros)}（毛利 ${margin(p.margins.input)}）、输出 ¥${yuan(p.prices.outputPricePer1kMicros)}（毛利 ${margin(p.margins.output)}）、缓存读 ¥${yuan(p.cacheRead)}（毛利 ${margin(p.margins.cacheRead)}）、缓存写 ¥${yuan(p.cacheWrite)}（毛利 ${margin(p.margins.cacheWrite)}）`}}catch{}const probe=draft?.probes?.find(p=>p.model===row.publicModel);return <div key={i} className="rounded-lg border border-line bg-bg p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">03 · 配置模型 {i+1}</h3><button type="button" onClick={()=>{setRows(prev=>prev.filter((_,j)=>j!==i));mark()}} className="text-sm text-muted underline">移除</button></div><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">上游模型 ID<input className={field} value={row.upstreamModel} onChange={e=>edit(i,"upstreamModel",e.target.value)}/></label><label className="text-sm">对外模型 ID<input className={field} value={row.publicModel} onChange={e=>edit(i,"publicModel",e.target.value)}/></label><label className="text-sm">模型类型<select className={field} value={row.mode} onChange={e=>{const mode=e.target.value as Row["mode"];const found=knownModels.find(p=>p.model===row.publicModel);setRows(prev=>prev.map((r,j)=>j===i&&mode==="existing"&&found?{...newRow(found.model,knownModels),upstreamModel:r.upstreamModel}:j===i?{...r,mode}:r));mark()}}><option value="new">新模型</option><option value="existing">使用已有模型价格</option></select></label></div>
  <div className="mt-4 flex flex-wrap items-end gap-2"><label className="text-xs text-muted">价格倍率<input aria-label="价格倍率" className={`${field} w-28`} type="number" min="0.01" step="0.01" value={row.factor} disabled={row.mode==="existing"} onChange={e=>edit(i,"factor",e.target.value)}/></label><button type="button" disabled={row.mode==="existing"} onClick={()=>fillOfficial(i)} className="rounded border border-line px-3 py-2 text-sm disabled:opacity-50">按官方价填充</button></div>

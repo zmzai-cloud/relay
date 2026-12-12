@@ -1,10 +1,5 @@
-import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from "vitest";
-import {spawn, type ChildProcess} from "node:child_process";
-import {mkdtempSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
-import {join} from "node:path";
-import {once} from "node:events";
-import {createServer} from "node:net";
+import {describe,it,expect,vi} from "vitest";
+import { useMongoReplica } from "./mongo-replica";
 import mongoose from "mongoose";
 vi.mock("@/providers/database/mongodb/connection",()=>({connectMongo:async()=>mongoose}));
 import {saveDraft,publishDraft,getDraft,updateDraft,testDraftModel,draftSchema,inspectDraftChanges,rebaseDraft} from "@/providers/catalog/onboarding";
@@ -19,26 +14,24 @@ import {AdminAuditModel} from "@/providers/database/mongodb/models/admin-audit";
 import {ModelPriceModel} from "@/providers/database/mongodb/models/model-price";
 import {getPublicModels} from "@/providers/catalog/public-models";
 const admin=new mongoose.Types.ObjectId().toString();
-let port:number;
-let dir:string;
 const price={inputPricePer1kMicros:100,outputPricePer1kMicros:200,cacheReadPricePer1kMicros:0,cacheWritePricePer1kMicros:0,maxInputTokens:1000,maxOutputTokens:100,allowedReasoningEfforts:["low" as const]};
 const model={publicModel:"new-model",upstreamModel:"upstream",mode:"new" as const,price,cost:null};
 const draft=()=>({channel:{kind:"new" as const,name:"example",baseUrl:"https://example.com/v1",apiKey:"secret"},models:[model]});
-let mongoProcess:ChildProcess;
-beforeAll(async()=>{
- dir=mkdtempSync(join(tmpdir(),"relay-mongo-"));
- const socket=createServer();await new Promise<void>((resolve,reject)=>{socket.once("error",reject);socket.listen(0,"127.0.0.1",resolve)});port=(socket.address() as {port:number}).port;await new Promise<void>((resolve,reject)=>socket.close(e=>e?reject(e):resolve()));
- mongoProcess=spawn("mongod",["--dbpath",dir,"--port",String(port),"--bind_ip","127.0.0.1","--replSet","relaytest","--logpath",join(dir,"mongo.log")],{stdio:"ignore"});
- let direct:mongoose.mongo.MongoClient|undefined;
- for(let n=0;n<100;n++){try{direct=await mongoose.mongo.MongoClient.connect(`mongodb://127.0.0.1:${port}/?directConnection=true`,{serverSelectionTimeoutMS:200});break}catch{await new Promise(r=>setTimeout(r,100))}}
- if(!direct)throw new Error("test MongoDB failed to start");
- const status=await direct.db("admin").command({serverStatus:1});if(status.pid!==mongoProcess.pid){await direct.close();throw new Error("refusing to use an unrelated MongoDB process")}
- await direct.db("admin").command({replSetInitiate:{_id:"relaytest",members:[{_id:0,host:`127.0.0.1:${port}`}]}});await direct.close();
- await mongoose.connect(`mongodb://127.0.0.1:${port}/relay_onboarding_test?replicaSet=relaytest`,{serverSelectionTimeoutMS:20000});
-},30000);
-afterAll(async()=>{await mongoose.disconnect();if(mongoProcess && mongoProcess.exitCode===null){const done=once(mongoProcess,"exit");mongoProcess.kill("SIGTERM");await done}rmSync(dir,{recursive:true,force:true})},30000);
-beforeEach(async()=>{for(const collection of Object.values(mongoose.connection.collections)) await collection.deleteMany({})});
+useMongoReplica();
 describe("isolated onboarding",()=>{
+ it("requires a fresh key when a saved draft changes upstream address", async () => {
+  const saved = await saveDraft(admin, draft());
+  const next = draft();
+  next.channel.baseUrl = "https://api.deepseek.com";
+  next.channel.apiKey = "";
+  await expect(updateDraft(admin, saved.id, saved.revision, next)).rejects.toThrow(/重新填写.*密钥/);
+  next.channel.apiKey = "replacement-key";
+  const changed = await updateDraft(admin, saved.id, saved.revision, next);
+  await publishDraft(admin, changed.id, changed.revision, true);
+  const channel = await ChannelModel.findOne({ name: "example" }).select("+apiKey").lean();
+  expect(channel?.baseUrl).toBe("https://api.deepseek.com");
+  expect(channel?.apiKey).toBe("replacement-key");
+ });
  it("keeps the public catalog, live mappings and callability unchanged when saving an incomplete draft",async()=>{
   await ModelPriceModel.create({model:"live",...price,enabled:true,publicVisible:true});
   const channel=await ChannelModel.create({name:"live",baseUrl:"https://example.com/v1",apiKey:"secret",models:[{public:"live",upstream:"live-up"}],enabled:true});

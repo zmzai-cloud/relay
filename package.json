@@ -20,6 +20,7 @@
     "next": "15.5.21",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "stripe": "23.3.0",
     "zod": "3.25.76"
   },
   "devDependencies": {

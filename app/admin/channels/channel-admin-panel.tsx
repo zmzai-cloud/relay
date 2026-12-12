@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { healthLabels } from "@/providers/channels/health-labels";
-import { Badge, Button, Input } from "@zmzai/theme";
+import { Badge } from "@zmzai/theme/components/badge";
+import { Button } from "@zmzai/theme/components/button";
+import { Input } from "@zmzai/theme/components/input";
 import { cnyMicrosLabel, cnyYuanToMicros, microsToCnyYuan } from "@/providers/billing/currency";
 import { OFFICIAL_PRICES } from "@/providers/catalog/official-prices";
+import { ChannelPresetSelect } from "@/app/admin/channel-preset-select";
 
 interface ModelMapping { public: string; upstream: string; }
 interface ModelCostEntry { inputCostPer1kTokensMicros: number; outputCostPer1kTokensMicros: number; cacheReadCostPer1kTokensMicros?: number; cacheWriteCostPer1kTokensMicros?: number; }
@@ -28,8 +31,7 @@ interface ChannelTestResult {
   completion: { ok: boolean; status: number; latencyMs: number; model: string; error?: string } | null;
 }
 
-const defaultMappings = "deepseek-v4-flash=deepseek-v4-flash, deepseek-v4-pro=deepseek-v4-pro";
-const emptyForm = (): ChannelForm => ({ name: "", baseUrl: "", apiKey: "", modelsText: defaultMappings, priority: 10, inputCost: 0, outputCost: 0, cacheReadCost: 0, cacheWriteCost: 0, modelCostsText: "", costMultiplier: 1, executeMultiplier: 1, timeoutMs: 60000, enabled: true, costsPending: true });
+const emptyForm = (): ChannelForm => ({ name: "", baseUrl: "", apiKey: "", modelsText: "", priority: 10, inputCost: 0, outputCost: 0, cacheReadCost: 0, cacheWriteCost: 0, modelCostsText: "", costMultiplier: 1, executeMultiplier: 1, timeoutMs: 60000, enabled: true, costsPending: true });
 const modelCostsText = (modelCosts: Record<string, ModelCostEntry>) => Object.entries(modelCosts ?? {}).map(([modelName, entry]) => `${modelName}=${microsToCnyYuan(entry.inputCostPer1kTokensMicros)}/${microsToCnyYuan(entry.outputCostPer1kTokensMicros)}`).join(", ");
 const formForChannel = (channel: Channel): ChannelForm => ({ name: channel.name, baseUrl: channel.baseUrl, apiKey: "", modelsText: channel.models.map((mapping) => `${mapping.public}=${mapping.upstream}`).join(", "), priority: channel.priority, inputCost: channel.inputCostPer1kTokensMicros === null ? 0 : microsToCnyYuan(channel.inputCostPer1kTokensMicros), outputCost: channel.outputCostPer1kTokensMicros === null ? 0 : microsToCnyYuan(channel.outputCostPer1kTokensMicros), cacheReadCost: channel.cacheReadCostPer1kTokensMicros === null ? 0 : microsToCnyYuan(channel.cacheReadCostPer1kTokensMicros), cacheWriteCost: channel.cacheWriteCostPer1kTokensMicros === null ? 0 : microsToCnyYuan(channel.cacheWriteCostPer1kTokensMicros), modelCostsText: modelCostsText(channel.modelCosts), costMultiplier: channel.costMultiplier ?? 1, executeMultiplier: channel.executeMultiplier ?? 1, timeoutMs: channel.timeoutMs, enabled: channel.enabled, costsPending: channel.inputCostPer1kTokensMicros === null });
 
@@ -212,10 +214,18 @@ export function ChannelAdminPanel({ initialChannels }: { initialChannels: Channe
         ) : null}
         {editing ? <p className="mt-2 text-xs text-muted">改完点「保存修改」生效；放弃改动点右上「取消编辑」。</p> : null}
         <form onSubmit={save} className="mt-4 flex flex-col gap-3">
+          {!editing && (
+            <ChannelPresetSelect
+              name={form.name}
+              baseUrl={form.baseUrl}
+              disabled={busy}
+              onApply={(name, baseUrl) => setForm(previous => ({ ...previous, name, baseUrl, apiKey: "" }))}
+            />
+          )}
           <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">名称</span><Input required value={form.name} onChange={(event) => update("name", event.target.value)} /></label>
-          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">Base URL</span><Input required type="url" value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} className="font-mono text-xs" placeholder="https://api.example.com/v1" /></label>
-          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">上游 Key{editing ? "（留空则保持不变）" : ""}</span><Input required={!editing} value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder={editing ? "不回显；仅填写时替换" : "sk-..."} /></label>
-          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">模型映射（对外名=上游名，逗号分隔）</span><Input required value={form.modelsText} onChange={(event) => update("modelsText", event.target.value)} className="font-mono text-xs" /></label>
+          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">Base URL</span><Input required type="url" value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value, apiKey: editing ? form.apiKey : "" })} className="font-mono text-xs" placeholder="https://api.example.com/v1" /></label>
+          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">上游 Key{editing ? "（留空则保持不变）" : ""}</span><Input type="password" autoComplete="new-password" required={!editing} value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder={editing ? "不回显；仅填写时替换" : "sk-..."} /></label>
+          <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">模型映射（对外名=上游名，逗号分隔）</span><Input required value={form.modelsText} onChange={(event) => update("modelsText", event.target.value)} className="font-mono text-xs" placeholder="已注册模型 ID=上游模型 ID" /></label>
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">优先级（小=先试）</span><Input type="number" min="0" value={form.priority} onChange={(event) => update("priority", Number(event.target.value))} /></label>
             <label className="flex flex-col gap-1.5"><span className="text-xs text-muted">超时（毫秒）</span><Input type="number" min="1000" max="300000" value={form.timeoutMs} onChange={(event) => update("timeoutMs", Number(event.target.value))} /></label>

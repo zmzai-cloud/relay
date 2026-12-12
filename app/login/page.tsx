@@ -14,19 +14,26 @@ export const metadata = { title: "登录" };
  * - local 模式：本站邮箱密码表单；
  * - zmzai_sso 模式：直接 307 到共享 SSO（页面本身不渲染）。
  */
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: {
+  searchParams: Promise<{ next?: string | string[] }>;
+}) {
   const env = getServerEnv();
   if (env.AUTH_PROVIDER !== "local") {
     redirect(loginUrl("/dashboard"));
   }
+  const { next } = await searchParams;
+  // 仅接受充值页生成的站内回跳路径，忽略任意外部链接或额外参数。
+  const returnTo = typeof next === "string" && /^\/dashboard\/billing(?:\?orderNo=[A-Za-z0-9_-]{1,40}(?:&cancelled=1)?)?$/.test(next)
+    ? next
+    : undefined;
   const user = await getCurrentUser();
-  if (user) redirect(user.role === "admin" ? "/admin" : "/dashboard");
+  if (user) redirect(returnTo ?? (user.role === "admin" ? "/admin" : "/dashboard"));
   return (
     <main className="flex min-h-dvh items-center justify-center px-6">
       <div className="w-full max-w-sm">
         <h1 className="text-2xl font-semibold tracking-tight">登录到控制台</h1>
         <p className="mt-2 text-sm text-ink-2">使用管理员创建的账号，或注册邮箱联系管理员开通。</p>
-        <LoginForm />
+        <LoginForm returnTo={returnTo} />
         <p className="mt-6 text-xs text-ink-3">
           <Link href="/" className="hover:text-ink-2">← 返回首页</Link>
         </p>

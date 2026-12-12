@@ -29,8 +29,7 @@ export const manualProvider: PaymentProvider = {
     // 唯一索引冲突时重试换码（碰撞概率极低）
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        // mongoose 8 单对象 create 的重载在联合类型上会误选数组签名；运行时此处恒为单文档
-        const order = (await WalletOrderModel.create({
+        const order = await new WalletOrderModel({
           orderNo: generateOrderNo(),
           userId: input.userId,
           productId: input.product.id,
@@ -41,8 +40,8 @@ export const manualProvider: PaymentProvider = {
           status: "pending",
           claimKey: generateClaimKey(),
           expiresAt: new Date(Date.now() + CLAIM_KEY_TTL_MS),
-        })) as import("./types").CreatedOrder;
-        return order;
+        }).save();
+        return { order };
       } catch (error) {
         if ((error as { code?: number })?.code !== 11000) throw error;
       }

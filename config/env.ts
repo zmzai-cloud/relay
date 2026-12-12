@@ -20,8 +20,13 @@ const envSchema = z.object({
     .default("muzhi_session"),
   /** 父域 Cookie，退出时必须以相同作用域清除。 */
   SESSION_COOKIE_DOMAIN: optionalEnvString(),
-  /** 支付提供方（开源化批次 2）：manual=人工申请码（现状）；在线支付落地后扩展枚举。 */
-  PAYMENT_PROVIDER: z.enum(["manual"]).default("manual"),
+  PAYMENT_PROVIDER: z.enum(["manual", "epay", "stripe"]).default("manual"),
+  EPAY_GATEWAY: optionalEnvString(),
+  EPAY_PID: optionalEnvString(),
+  EPAY_PRIVATE_KEY: optionalEnvString(),
+  EPAY_PUBLIC_KEY: optionalEnvString(),
+  STRIPE_SECRET_KEY: optionalEnvString(),
+  STRIPE_WEBHOOK_SECRET: optionalEnvString(),
   /** zmzai 内部端点（/api/internal/*）总开关：默认开（zmzai 现网行为）；自托管部署关。 */
   ENABLE_ZMZAI_INTERNAL: z
     .string()

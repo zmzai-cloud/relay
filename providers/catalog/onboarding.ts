@@ -86,10 +86,15 @@ export async function getDraft(adminId:string,id:string) {
 }
 export async function updateDraft(adminId:string,id:string,revision:number,input:unknown) {
  await connectMongo();const old=await OnboardingDraftModel.findOne({_id:id,ownerId:adminId,published:false,revision}).select("+secret").lean();if(!old)throw new Error("草稿已变更");
- const candidate=input as {channel?:{kind?:string;apiKey?:string}};
- if(candidate?.channel?.kind==="new"&&!candidate.channel.apiKey)candidate.channel.apiKey=old.secret;
+ const candidate = input as {channel?: {kind?: string; apiKey?: string; baseUrl?: string}};
+ const oldChannel = (old.payload as unknown as DraftInput).channel;
+ if (candidate?.channel?.kind === "new" && !candidate.channel.apiKey) {
+  if (oldChannel.kind !== "new" || oldChannel.baseUrl !== candidate.channel.baseUrl) {
+   throw new Error("渠道地址已变更，请重新填写上游密钥");
+  }
+  input = { ...candidate, channel: { ...candidate.channel, apiKey: old.secret } };
+ }
  const data=draftSchema.parse(input);if(data.channel.kind==="new")await validateUpstreamUrl(data.channel.baseUrl);const snap=old.snapshots as unknown as Snapshot;
- const oldChannel=(old.payload as {channel:{kind:string;id?:string}}).channel;
  if(oldChannel.kind==="existing") {const current=await ChannelModel.findById(oldChannel.id).select("+apiKey").lean();if(!current||channelFingerprint(current)!==snap.channelFingerprint)throw new Error("渠道配置已变更，请重新检查");}
  const oldPrices=await ModelPriceModel.find({model:{$in:Object.keys(snap.prices)}}).lean();
  for(const [name,version] of Object.entries(snap.prices)){const p=oldPrices.find(x=>x.model===name);if((p?.updatedAt.toISOString()??null)!==version)throw new Error("模型配置已变更，请重新检查");}
