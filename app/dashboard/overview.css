@@ -1,37 +1,9 @@
-/* Relay · account overview. Keep billing and admin screens independent. */
-.workspace:has(.relay-overview) {
-  --color-accent:#3957c8;
-  --color-ink:#172442;
-  --color-ink-2:#435271;
-  --color-muted:#596882;
-  --color-line:#e1e6ef;
-  --color-surface:#f5f7fb;
-  --color-surface-2:#eef2fb;
-  --color-danger:#b4314b;
-  color:var(--color-ink); background:#f5f7fb;
-  font-family:"PingFang SC","Microsoft YaHei",sans-serif;
-  font-variant-numeric:tabular-nums;
-}
-.workspace:has(.relay-overview) .ws-rail { background:#15223e; color:#fbfcff; border:0; }
-.workspace:has(.relay-overview) .ws-rail .relay-mark svg { color:#95bdff; }
-.workspace:has(.relay-overview) .ws-profile { border-color:#ffffff20; }
-.workspace:has(.relay-overview) .ws-avatar { color:#23345d; background:#c5d6ff; }
-.workspace:has(.relay-overview) .ws-switch { background:#ebeff7; border-radius:9px; }
-.workspace:has(.relay-overview) .ws-switch :is(a,button) { border-radius:6px; }
-.workspace:has(.relay-overview) .ws-switch :is([aria-current],[aria-pressed=true]) { color:#2347bd; }
-.workspace:has(.relay-overview) .ws-code .ws-switch { background:#ffffff22; }
-.workspace:has(.relay-overview) .ws-code { background:#15223e; }
-@media(min-width:901px) {
-  .workspace:has(.relay-overview) :is(.ws-main-nav a,.ws-docs,.ws-profile button) { color:#c3cde0; }
-  .workspace:has(.relay-overview) :is(.ws-main-nav a,.ws-docs):hover { color:white; background:#213255; }
-  .workspace:has(.relay-overview) .ws-main-nav a[aria-current] { background:#2c4273; color:white; }
-}
-.relay-overview :is(.ws-panel,.relay-stats) { border:1px solid var(--color-line); background:white; border-radius:13px; box-shadow:0 2px 3px #1f326003; }
-.relay-overview h2 { font-size:16px; font-weight:600; }
-.relay-stats { clear:both; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:20px 0; }
+/* 概览只定义内容样式。导航、字体和交互色沿用 Relay 工作台。 */
+.relay-overview { font-variant-numeric:tabular-nums; }
+.relay-stats { border:1px solid var(--color-line); background:var(--color-bg); border-radius:14px; clear:both; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:20px 0; }
 .relay-stats > div { padding:0 clamp(16px,1.8vw,32px); border-left:1px solid var(--color-line); display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
 .relay-stats > div:first-child { border:none; }
-.relay-stats strong { font:600 clamp(21px,2vw,32px)/1.25 Arial,sans-serif; letter-spacing:-.03em; overflow-wrap:anywhere; max-width:100%; }
+.relay-stats strong { font-size:clamp(21px,2vw,32px); font-weight:600; line-height:1.25; letter-spacing:-.03em; overflow-wrap:anywhere; max-width:100%; }
 .relay-stats [data-warn=true] { color:var(--color-danger); }
 .relay-stats span, .relay-stats small, .relay-reserved { color:var(--color-muted); font-size:13px; }
 .relay-stats a { color:var(--color-accent); font-size:13px; font-weight:550; }
@@ -43,12 +15,12 @@
 .relay-overview > :is(.relay-charts, .ws-panel) { margin-top:18px; }
 .relay-overview .ws-panel:not(.ws-composer) { padding:20px 22px; }
 .relay-stack { display:flex; gap:2px; margin:23px 0; height:12px; border-radius:5px; overflow:hidden; }
-.relay-stack i,.relay-ranking i { background:#415ed5; }
-.relay-stack i:nth-child(2),.relay-ranking li:nth-child(2) i { background:#19a5a3; }
-.relay-stack i:nth-child(3),.relay-ranking li:nth-child(3) i { background:#edaa45; }
-.relay-stack i:nth-child(4),.relay-ranking li:nth-child(4) i { background:#996ac8; }
-.relay-stack i:nth-child(5),.relay-ranking li:nth-child(5) i { background:#d56b80; }
-.relay-stack i:nth-child(6),.relay-ranking li:nth-child(6) i { background:#9ba8bd; }
+.relay-stack i,.relay-ranking i { background:var(--color-accent); }
+.relay-stack i:nth-child(2),.relay-ranking li:nth-child(2) i { background:#74bc9f; }
+.relay-stack i:nth-child(3),.relay-ranking li:nth-child(3) i { background:#d29a42; }
+.relay-stack i:nth-child(4),.relay-ranking li:nth-child(4) i { background:#825977; }
+.relay-stack i:nth-child(5),.relay-ranking li:nth-child(5) i { background:#c17459; }
+.relay-stack i:nth-child(6),.relay-ranking li:nth-child(6) i { background:#9faea6; }
 .relay-ranking li { display:grid; grid-template-columns:10px minmax(0,1fr) auto auto; gap:12px; align-items:center; font-size:13px; padding:7px 0; }
 .relay-ranking i { width:9px; height:9px; border-radius:3px; }
 .relay-ranking span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -56,7 +28,7 @@
 .relay-ranking b { font-weight:550; min-width:70px; text-align:right; }
 .relay-plot { margin:12px 0 0; }
 .relay-plot figcaption,.relay-dates { color:var(--color-muted); font-size:12px; display:flex; align-items:baseline; gap:10px; }
-.relay-plot strong { font:600 19px Arial,sans-serif; color:var(--color-ink); }
+.relay-plot strong { font-size:19px; font-weight:600; line-height:1.25; color:var(--color-ink); }
 .relay-plot figcaption span { margin-left:auto; }
 .relay-plot-area { display:flex; position:relative; height:164px; margin:9px 0; color:var(--color-accent); }
 .relay-plot-area svg { width:100%; height:100%; position:absolute; pointer-events:none; }
@@ -71,25 +43,19 @@
 .relay-log { overflow:auto; margin-top:16px; }
 .relay-log table { min-width:640px; width:100%; white-space:nowrap; text-align:left; }
 .relay-log :is(th,td) { padding:11px 12px; font-weight:450; }
-.relay-log th { background:#f5f7fb; color:var(--color-muted); }
-.relay-log td { font-size:13px; border-bottom:1px solid #edf0f5; }
+.relay-log th { background:var(--color-surface); color:var(--color-muted); }
+.relay-log td { font-size:13px; border-bottom:1px solid var(--color-line); }
 .relay-log tr:last-child td { border:0; }
 .relay-log tr:hover { background:var(--color-surface); }
 .relay-log :is(th,td):nth-child(n+4) { text-align:right; }
 .relay-log time { color:var(--color-muted); }
 .relay-log [data-status] { display:inline-flex; align-items:center; gap:6px; color:#83510a; }
 .relay-log [data-status]::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.relay-log [data-status=completed] { color:#087459; }
+.relay-log [data-status=completed] { color:var(--color-success); }
 .relay-log [data-status=failed] { color:var(--color-danger); }
 @media(max-width:1050px) {
   .relay-stats strong { font-size:21px; }
   .relay-overview .ws-panel:not(.ws-composer) { padding:16px; }
-}
-@media(max-width:900px) {
-  .workspace:has(.relay-overview) .ws-rail { background:white; color:var(--color-ink); border-bottom:1px solid var(--color-line); }
-  .workspace:has(.relay-overview) .ws-tools { color:var(--color-ink); }
-  .workspace:has(.relay-overview) .ws-rail .relay-mark svg { color:#3857bd; }
-  .workspace:has(.relay-overview) .ws-main-nav a[aria-current] { color:var(--color-accent); }
 }
 @media(max-width:760px) {
   .relay-charts { grid-template-columns:1fr; gap:14px; }
