@@ -7,7 +7,7 @@ import { isInstalled } from "@/providers/site/settings";
 import { SetupWizard } from "./setup-wizard";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "安装向导", robots: { index: false, follow: false } };
+export const metadata = { title: "Relay · 安装向导", robots: { index: false, follow: false } };
 
 /**
  * 首启安装向导（开源化批次 2）：仅 local 模式且未安装时可进。

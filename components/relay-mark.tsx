@@ -1,12 +1,13 @@
 import Link from "next/link";
 
 export function RelayMark() {
+  const name = process.env.NEXT_PUBLIC_BRAND_NAME?.trim();
   return <Link className="relay-mark" href="/">
     <svg viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
       <path d="M2 17 12 3h12L14 17zM12 19 22 5h12L24 19z" opacity=".7"/>
       <path d="M3 32 13 18h12L15 32zM16 18l10 14h9L25 18z"/>
     </svg>
-    {process.env.NEXT_PUBLIC_BRAND_NAME || "Margin"}
+    {!name || name === "Margin" ? "Relay" : name}
   </Link>;
 }
 

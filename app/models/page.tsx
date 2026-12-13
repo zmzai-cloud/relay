@@ -7,7 +7,7 @@ import { getCurrentUser } from "@/providers/auth/session";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "模型广场 · Relay" };
+export const metadata = { title: "Relay · 模型广场" };
 
 export default async function ModelsPage() {
   const user = await getCurrentUser();

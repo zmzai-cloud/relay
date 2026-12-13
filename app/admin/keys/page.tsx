@@ -11,7 +11,7 @@ import { loginUrl } from "@/config/site-origin";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "全部 Token · Relay admin" };
+export const metadata = { title: "Relay · 全部 Token" };
 
 
 export default async function AdminKeysPage() {

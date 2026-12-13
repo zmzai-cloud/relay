@@ -8,7 +8,7 @@ import { apiUrl } from "@/config/site-origin";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "API 文档 · Relay" };
+export const metadata = { title: "Relay · API 文档" };
 
 const BASE = `${apiUrl("/v1/chat/completions")}`;
 

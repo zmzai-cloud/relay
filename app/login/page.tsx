@@ -7,7 +7,7 @@ import { loginUrl } from "@/config/site-origin";
 import { LoginForm } from "./login-form";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "登录" };
+export const metadata = { title: "Relay · 登录" };
 
 /**
  * 登录页（开源化批次 2）：

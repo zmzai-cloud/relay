@@ -11,7 +11,7 @@ import { loginUrl } from "@/config/site-origin";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "渠道与路由 · Relay admin" };
+export const metadata = { title: "Relay · 渠道与路由" };
 
 
 export default async function AdminChannelsPage() {
