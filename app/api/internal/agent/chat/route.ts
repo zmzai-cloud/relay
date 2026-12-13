@@ -3,6 +3,7 @@ import { internalModulesEnabled } from "@/config/internal-modules";
 import { z } from "zod";
 
 import { isAgentServiceAuthorization } from "@/providers/auth/agent-service";
+import { reasoningEfforts } from "@/providers/database/mongodb/models/model-price";
 import { getServerEnv } from "@/config/env";
 
 export const runtime = "nodejs";
@@ -23,9 +24,8 @@ const bodySchema = z.object({
   tool_choice: z.unknown().optional(),
   stream: z.boolean().default(true),
   max_tokens: z.number().int().positive().optional(),
-  // Kept explicit because this internal endpoint is strict, while the public
-  // OpenAI-compatible endpoint already accepts and validates this field.
-  reasoning_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  // The completions route also checks the selected model's allowed levels.
+  reasoning_effort: z.enum(reasoningEfforts).optional(),
 }).strict();
 
 export async function POST(request: NextRequest) {
