@@ -191,3 +191,5 @@ docker compose up -d
 
 Requires a MongoDB replica set for transactional settlement (the bundled
 compose handles this). Apache-2.0 licensed.
+
+[Relay MCP 开关、计费和验证](docs/mcp.md)

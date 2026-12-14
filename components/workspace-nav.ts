@@ -16,6 +16,7 @@ export const workspaceGroups: Record<"personal" | "admin", Group[]> = {
     { label: "运营概览", icon: "gauge", items: [{ label: "运营概览", href: "/admin" }] },
     { label: "模型与渠道", icon: "layers", items: [
       { label: "模型与价格", href: "/admin/models" },
+      { label: "MCP 工具与计费", href: "/admin/mcp" },
       { label: "渠道与路由", href: "/admin/channels" },
       { label: "运营调整", href: "/admin/operations" },
     ] },

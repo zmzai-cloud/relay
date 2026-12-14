@@ -89,7 +89,7 @@ interface Settlement {
   completionTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  channelId: Types.ObjectId;
+  channelId: Types.ObjectId | null;
   upstreamModel: string;
   latencyMs: number;
   inputPricePer1kMicros: number;
@@ -109,7 +109,10 @@ export async function settleReservation(usageId: Types.ObjectId, settlement: Set
   try {
     await dbSession.withTransaction(async () => {
       const reservation = await BalanceReservationModel.findOne({ usageId, status: "held" }).session(dbSession);
-      if (!reservation) return;
+      if (!reservation) {
+        if (settlement?.channelId === null) throw new Error("MCP reservation missing");
+        return;
+      }
       const account = await BalanceAccountModel.findOne({ userId: reservation.userId }).session(dbSession);
       if (!account) throw new Error("Balance account disappeared during settlement");
       account.reservedMicros -= reservation.amountMicros;
@@ -167,14 +170,14 @@ export async function settleReservation(usageId: Types.ObjectId, settlement: Set
       emitUsageRecorded({
         userId: settledUserId,
         product: "relay",
-        metric: "tokens",
-        amount: settlement.promptTokens + settlement.completionTokens,
+        metric: settlement.channelId ? "tokens" : "requests",
+        amount: settlement.channelId ? settlement.promptTokens + settlement.completionTokens : 1,
         costMicros: settlement.chargedMicros,
         traceId: context?.traceId ?? undefined,
         meta: {
           usageId: String(usageId),
           upstreamModel: settlement.upstreamModel,
-          channelId: String(settlement.channelId),
+          channelId: settlement.channelId ? String(settlement.channelId) : null,
           promptTokens: settlement.promptTokens,
           completionTokens: settlement.completionTokens,
           latencyMs: settlement.latencyMs,

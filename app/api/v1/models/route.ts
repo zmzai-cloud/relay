@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { availableTools } from "@/providers/mcp/settings";
 import { resolveApiKey } from "@/providers/auth/apikey";
 import { getCurrentUser } from "@/providers/auth/session";
 import { getInternalModelSelectorData, getPublicChannels, getPublicModels } from "@/providers/catalog/public-models";
@@ -47,5 +48,7 @@ export async function GET(request: NextRequest) {
     featured:modelSelectorData.featured.filter(item=>allowed(item.id)),
     channels:modelSelectorData.channels.map(channel=>({...channel,models:channel.models.filter(item=>allowed(item.id))})).filter(channel=>channel.models.length>0),
   };
-  return NextResponse.json({ models: modelsWithHealth, modelSelectorData:filteredSelector });
+  const mcp = request.headers.get("x-zmzai-code-tools")==="1" && !request.headers.has("authorization")
+    ? {mcpTools:await availableTools().catch(()=>[])} : {};
+  return NextResponse.json({ models: modelsWithHealth, modelSelectorData:filteredSelector, ...mcp });
 }
