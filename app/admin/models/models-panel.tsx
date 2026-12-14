@@ -17,6 +17,7 @@ export interface ModelPriceRow {
   maxInputTokens: number;
   maxOutputTokens: number;
   allowedReasoningEfforts: string[];
+  inputModalities: string[];
   featured: boolean;
   featuredDescription: string;
   enabled: boolean;
@@ -55,6 +56,7 @@ export function ModelsPanel({ initialPrices }: { initialPrices: ModelPriceRow[] 
     setValue("cacheWrite", (microsToCnyYuan(row.cacheWritePricePer1kMicros) * 1000).toFixed(4));
     setValue("maxInput", String(row.maxInputTokens));
     setValue("maxOutput", String(row.maxOutputTokens));
+    setValue("multimodal", row.inputModalities?.includes("image") ?? false);
     setValue("featured", row.featured);
     setValue("featuredDescription", row.featuredDescription);
     setValue("enabled", row.enabled);
@@ -118,6 +120,7 @@ export function ModelsPanel({ initialPrices }: { initialPrices: ModelPriceRow[] 
       maxInputTokens: Number(form.get("maxInput")),
       maxOutputTokens: Number(form.get("maxOutput")),
       allowedReasoningEfforts: REASONING_EFFORTS.filter((effort) => form.get(`effort-${effort}`) === "on"),
+      inputModalities: form.get("multimodal") === "on" ? ["text", "image"] : ["text"],
       featured: form.get("featured") === "on",
       featuredDescription: String(form.get("featuredDescription") || ""),
       enabled: form.get("enabled") === "on",
@@ -146,6 +149,7 @@ export function ModelsPanel({ initialPrices }: { initialPrices: ModelPriceRow[] 
       maxInputTokens: row.maxInputTokens,
       maxOutputTokens: row.maxOutputTokens,
       allowedReasoningEfforts: row.allowedReasoningEfforts,
+      inputModalities: row.inputModalities?.includes("image") ? ["text", "image"] : ["text"],
       featured: row.featured,
       featuredDescription: row.featuredDescription,
       enabled: !row.enabled,
@@ -192,6 +196,7 @@ export function ModelsPanel({ initialPrices }: { initialPrices: ModelPriceRow[] 
             </label>
           ))}
         </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="multimodal" className="" /> 多模态（接受图片输入，可识别 image_url 块）</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="featured" className="" /> 设为推荐模型</label>
         <Input name="featuredDescription" className="" placeholder="推荐描述，例如：速度、质量和成本表现均衡的模型" />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked className="" /> 开放调用</label>
@@ -222,6 +227,7 @@ export function ModelsPanel({ initialPrices }: { initialPrices: ModelPriceRow[] 
                 <td className="px-4 py-3 font-mono text-xs">
                   {row.model}
                   {row.featured ? <span className="ml-2"><Badge variant="accent" size="sm">推荐</Badge></span> : null}
+                  {row.inputModalities?.includes("image") ? <span className="ml-2"><Badge variant="outline" size="sm">多模态</Badge></span> : null}
                 </td>
                 <td className="px-4 py-3"><Badge variant={row.enabled ? "success" : "outline"} size="sm">{row.enabled ? "已开放" : "已停用"}</Badge> <span className="text-xs text-muted">{row.publicVisible === false ? "已隐藏" : "公开"}</span></td>
                 <td className="px-4 py-3 text-right font-mono text-xs">{cnyMicrosLabel(row.inputPricePer1kMicros * 1000)}</td>

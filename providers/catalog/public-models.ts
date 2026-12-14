@@ -27,6 +27,7 @@ export async function getPublicModels(snapshot?: PublicChannel[]): Promise<Publi
     maxInputTokens: price.maxInputTokens,
     maxOutputTokens: price.maxOutputTokens,
     allowedReasoningEfforts: price.allowedReasoningEfforts,
+    inputModalities: price.inputModalities ?? ["text"],
     routable: routable.has(price.model),
   }));
 }
@@ -63,6 +64,7 @@ export async function getPublicChannels(): Promise<PublicChannel[]> {
           maxInputTokens: p.maxInputTokens,
           maxOutputTokens: p.maxOutputTokens,
           allowedReasoningEfforts: p.allowedReasoningEfforts,
+          inputModalities: p.inputModalities ?? ["text"],
           featured: p.featured,
           featuredDescription: p.featuredDescription,
         };
@@ -78,8 +80,8 @@ export interface PublicModelSelectorData {
 
 /** 内部消费方（agent/sandbox）使用的扩展版，含 token 限制和推理强度。 */
 export interface InternalModelSelectorData {
-  featured: { id: string; name: string; description: string; channel?: string; maxInputTokens: number; maxOutputTokens: number; allowedReasoningEfforts: string[] }[];
-  channels: { id: string; name: string; models: { id: string; name: string; channel?: string; meta?: Record<string, string>; maxInputTokens: number; maxOutputTokens: number; allowedReasoningEfforts: string[] }[] }[];
+  featured: { id: string; name: string; description: string; channel?: string; maxInputTokens: number; maxOutputTokens: number; allowedReasoningEfforts: string[]; inputModalities: string[] }[];
+  channels: { id: string; name: string; models: { id: string; name: string; channel?: string; meta?: Record<string, string>; maxInputTokens: number; maxOutputTokens: number; allowedReasoningEfforts: string[]; inputModalities: string[] }[] }[];
 }
 
 export async function getInternalModelSelectorData(snapshot?: PublicChannel[]): Promise<InternalModelSelectorData> {
@@ -93,6 +95,7 @@ export async function getInternalModelSelectorData(snapshot?: PublicChannel[]): 
         featured.push({
           id: m.model, name: m.model, description: m.featuredDescription, channel: ch.channel,
           maxInputTokens: m.maxInputTokens, maxOutputTokens: m.maxOutputTokens, allowedReasoningEfforts: m.allowedReasoningEfforts,
+          inputModalities: m.inputModalities ?? ["text"],
         });
       }
     }
@@ -106,10 +109,15 @@ export async function getInternalModelSelectorData(snapshot?: PublicChannel[]): 
         id: m.model,
         name: m.model,
         channel: ch.channel,
-        meta: { input: `${moneyMicros(m.inputPricePer1kMicros)} / 1k`, output: `${moneyMicros(m.outputPricePer1kMicros)} / 1k` },
+        meta: {
+          input: `${moneyMicros(m.inputPricePer1kMicros)} / 1k`,
+          output: `${moneyMicros(m.outputPricePer1kMicros)} / 1k`,
+          ...(m.inputModalities?.includes("image") ? { modalities: "多模态" } : {}),
+        },
         maxInputTokens: m.maxInputTokens,
         maxOutputTokens: m.maxOutputTokens,
         allowedReasoningEfforts: m.allowedReasoningEfforts,
+        inputModalities: m.inputModalities ?? ["text"],
       })),
     })),
   };

@@ -11,7 +11,12 @@ export const dynamic = "force-dynamic";
 
 const chatMessageSchema = z.object({
   role: z.string(),
-  content: z.string().nullable(),
+  // 与 /api/v1/chat/completions 的 chatMessageSchema 对齐：content 可为字符串、
+  // null 或多模态块数组（块只需 type，text/image_url 等字段随 passthrough 透传）。
+  // WorkOS 带图任务用它把 image_url 块交给多模态模型（如 glm-5.3-flash）识图。
+  content: z.string().nullable().or(
+    z.array(z.object({ type: z.string() }).passthrough()).min(1),
+  ),
 }).passthrough();
 
 const bodySchema = z.object({

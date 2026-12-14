@@ -23,6 +23,10 @@ export interface ModelPriceRecord {
   maxInputTokens: number;
   maxOutputTokens: number;
   allowedReasoningEfforts: ReasoningEffort[];
+  /** 接受的输入模态：text 纯文本；image 可处理 OpenAI image_url 多模态块。
+   *  消费方（DSH 模型目录、WorkOS 读图路由）据此声明模型的视觉能力；
+   *  旧记录缺省视为纯文本。 */
+  inputModalities: ("text" | "image")[];
   featured: boolean;
   featuredDescription: string;
   enabled: boolean;
@@ -41,6 +45,7 @@ const schema = new Schema<ModelPriceRecord>({
   maxInputTokens: { type: Number, required: true, min: 1, max: 2_000_000 },
   maxOutputTokens: { type: Number, required: true, min: 1, max: 500_000 },
   allowedReasoningEfforts: { type: [String], enum: reasoningEfforts, required: true, default: () => [...reasoningEfforts] },
+  inputModalities: { type: [String], enum: ["text", "image"], required: true, default: () => ["text"] },
   featured: { type: Boolean, required: true, default: false },
   featuredDescription: { type: String, default: "", maxlength: 200 },
   enabled: { type: Boolean, required: true, default: true },

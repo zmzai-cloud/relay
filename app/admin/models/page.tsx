@@ -78,6 +78,7 @@ export default async function ModelsPage() {
           maxInputTokens: m.maxInputTokens,
           maxOutputTokens: m.maxOutputTokens,
           allowedReasoningEfforts: m.allowedReasoningEfforts,
+          inputModalities: m.inputModalities ?? ["text"],
           featured: m.featured,
           featuredDescription: m.featuredDescription,
           enabled: m.enabled,

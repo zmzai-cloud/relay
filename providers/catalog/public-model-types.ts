@@ -13,6 +13,8 @@ export interface PublicModel {
   maxInputTokens: number;
   maxOutputTokens: number;
   allowedReasoningEfforts: string[];
+  /** text / image；含 image 表示多模态（可接收 image_url 块）。 */
+  inputModalities: string[];
   routable: boolean;
 }
 
@@ -26,6 +28,7 @@ export interface PublicChannelModel {
   maxInputTokens: number;
   maxOutputTokens: number;
   allowedReasoningEfforts: string[];
+  inputModalities: string[];
   featured: boolean;
   featuredDescription: string;
 }

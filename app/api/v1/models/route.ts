@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
       all
         .filter((model) => model.routable)
         .filter((model) => !caller.allowedModels || caller.allowedModels.includes(model.model))
-        .map(({ model, maxInputTokens, maxOutputTokens, allowedReasoningEfforts }) => ({ model, maxInputTokens, maxOutputTokens, allowedReasoningEfforts }))
+        .map(({ model, maxInputTokens, maxOutputTokens, allowedReasoningEfforts, inputModalities }) => ({ model, maxInputTokens, maxOutputTokens, allowedReasoningEfforts, inputModalities }))
     ),
     getInternalModelSelectorData(healthyChannels),
   ]);
