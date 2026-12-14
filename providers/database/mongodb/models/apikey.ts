@@ -13,8 +13,8 @@ import { currentPeriod } from "@/providers/billing/period";
 export interface ApiKeyRecord {
   keyHash: string;             // sha256，select:false，唯一索引
   prefix: string;              // "zrk_ab12cd34" 前 12 位，展示/检索用
-  name: string;                // 备注 "muzhi 后端" / "张三"
-  userId: Types.ObjectId; // 归属 muzhi 用户
+  name: string;                // 备注 "blog 后端" / "张三"
+  userId: Types.ObjectId; // 归属 ZMZAI 用户
   status: "active" | "revoked";
   quotaTotalTokens: number;
   quotaUsedTokens: number;

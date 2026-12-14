@@ -6,8 +6,8 @@ import type { AuthProvider, LocalAuth } from "@/providers/auth/types";
 import type { CurrentUser } from "@/providers/auth/session-shape";
 
 /**
- * zmzai SSO（现状原样搬迁）：读 muzhi 的共享 session cookie（跨子域 .zmzai.cloud）
- * → 校验共享 Session 表 → 返回用户。前提：与 muzhi 同库、同 AUTH_SECRET。
+ * zmzai SSO（现状原样搬迁）：读 Blog 的共享 session cookie（跨子域 .zmzai.cloud）
+ * → 校验共享 Session 表 → 返回用户。前提：与 Blog 同库、同 AUTH_SECRET。
  * @zmzai/db 仅在此适配器内引用——local 部署不加载本模块。
  */
 import {

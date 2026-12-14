@@ -10,9 +10,9 @@ function optionalEnvString() {
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
-  /** 与 muzhi 同 Atlas、同 database，才能读它的 Session/User 表 */
+  /** 与 Blog 同 Atlas、同 database，才能读它的 Session/User 表 */
   MONGODB_URI: z.string().min(1),
-  /** 必须与 muzhi 一致——hash session token 用 ${AUTH_SECRET}:${token} */
+  /** 必须与 Blog 一致——hash session token 用 ${AUTH_SECRET}:${token} */
   AUTH_SECRET: z.string().min(32),
   SESSION_COOKIE_NAME: z
     .string()
@@ -65,7 +65,7 @@ export function getServerEnv(): ServerEnv {
 export function requireAuthSecret(): string {
   const secret = getServerEnv().AUTH_SECRET;
   if (!secret) {
-    throw new Error("AUTH_SECRET 未设置，无法校验 muzhi session");
+    throw new Error("AUTH_SECRET 未设置，无法校验共享会话");
   }
   return secret;
 }

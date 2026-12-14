@@ -13,7 +13,7 @@ export type UsageStatus = (typeof usageStatuses)[number];
 /** 每次调用留痕（审计 + 成本）。 */
 export interface UsageRecord {
   requestId: string;
-  userId: Types.ObjectId;         // muzhi 用户
+  userId: Types.ObjectId;         // ZMZAI 用户
   apiKeyId: Types.ObjectId | null;
   callerKind: "apikey" | "session" | "sandbox_key" | "agent_service";
   callerId: string;

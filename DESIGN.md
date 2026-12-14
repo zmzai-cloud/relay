@@ -102,7 +102,7 @@ Chat 调用，再返回 Responses 形状的数据或事件流。它是兼容层�
 ```
 
 生产运行在香港服务器。Caddy 处理 TLS 并反代到本机 `:3002`；PM2 以 `runner`
-用户常驻应用。MongoDB 只监听本机，Relay 与 auth、muzhi 共享
+用户常驻应用。MongoDB 只监听本机，Relay 与 auth、Blog 共享
 `muzhi_production` 中的 `users`、`sessions`，其余 Relay 集合由 Relay 自己管理。
 
 会话使用同一 `AUTH_SECRET` 和父域 Cookie；未登录用户统一跳到
@@ -178,7 +178,7 @@ Sandbox 不向用户索要模型厂商 Key。它用范围受限的 `sandbox_key`
 
 - 代码只在 Git 仓库修改，香港服务器由部署脚本拉取、构建和 PM2 重启；
 - `.env.production` 不进入 Git，`AUTH_SECRET`、Mongo URI 和 Cookie 域必须与
-  auth/muzhi 一致；
+  auth/blog 一致；
 - 每日 Mongo 备份仅是本机恢复能力，异地备份仍是待办；
 - 关键观测来源是 PM2 日志、`Usage`、`ChannelAttempt` 和运营页；
 - 每次渠道或路由改动至少验证：授权、模型限制、余额不足、普通响应、流式响应、

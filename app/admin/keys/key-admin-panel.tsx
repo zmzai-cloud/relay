@@ -152,7 +152,7 @@ export function KeyAdminPanel({ initialKeys }: { initialKeys: KeyItem[] }) {
           <form onSubmit={createKey} className="mt-4 flex flex-col gap-4">
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="text-xs text-muted">名称（备注用途）</span>
-              <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="muzhi 后端 / 张三" />
+              <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="blog 后端 / 张三" />
             </label>
             <div className="grid grid-cols-2 gap-4">
               <label className="flex flex-col gap-1.5 text-sm">
@@ -182,7 +182,7 @@ export function KeyAdminPanel({ initialKeys }: { initialKeys: KeyItem[] }) {
             <form onSubmit={saveEdit} className="mt-4 flex flex-col gap-4">
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-xs text-muted">名称（备注用途）</span>
-                <Input required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="muzhi 后端 / 张三" />
+                <Input required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="blog 后端 / 张三" />
               </label>
               <div className="grid grid-cols-2 gap-4">
                 <label className="flex flex-col gap-1.5 text-sm">

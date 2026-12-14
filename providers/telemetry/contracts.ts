@@ -7,7 +7,7 @@ import { z } from "zod";
  * 若 zmzai 生态后续演进 events 契约，须与 zmzai-billing 同步后再更新此处。
  */
 
-const Z_EVENT_SERVICES = ["relay", "agent", "sandbox", "arena", "memory", "auth", "hub", "workos", "muzhi", "billing", "status"] as const;
+const Z_EVENT_SERVICES = ["relay", "agent", "sandbox", "arena", "memory", "auth", "hub", "workos", "blog", "muzhi", "billing", "status"] as const;
 
 const ZEventType = z.enum(["usage.recorded", "span.closed"]);
 
