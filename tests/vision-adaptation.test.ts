@@ -5,11 +5,25 @@ const state = vi.hoisted(() => ({
   calls: [] as { url: string; body: Record<string, unknown> | null; authorization?: string }[],
   ocr: { ok: true, body: { content: "OCR 识别结果" } } as { ok: boolean; body: unknown },
   flash: { ok: true, body: { choices: [{ message: { role: "assistant", content: "Flash 描述" } }] } } as { ok: boolean; body: unknown },
+  mcp: { priceMicros: 0, invoke: null as null | ((name: string, params: Record<string, unknown>) => Promise<string>) },
 }));
 
 vi.mock("@/providers/database/mongodb/connection", () => ({ connectMongo: async () => {} }));
 vi.mock("@/providers/database/mongodb/models/channel", () => ({
   ChannelModel: { findOne: () => ({ select: () => ({ lean: async () => state.channel }) }) },
+}));
+vi.mock("@/providers/mcp/settings", () => ({
+  availableTools: async () => state.mcp.priceMicros > 0 ? [{ name: "analyze_image", priceMicros: state.mcp.priceMicros }] : [],
+  loadPolicy: async () => ({}),
+  ready: () => true,
+}));
+vi.mock("@/providers/mcp/charged-call", () => ({
+  McpToolUnavailableError: class extends Error {},
+  callChargedMcpTool: async (_name: string, params: Record<string, unknown>, priceMicros: number, context: Record<string, unknown>) => {
+    state.calls.push({ url: "mcp://analyze_image", body: { ...params, priceMicros, ...context } as Record<string, unknown> });
+    if (!state.mcp.invoke) throw Error("MCP_UPSTREAM_FAILED");
+    return { requestId: "mcp-req", chargedMicros: priceMicros, text: await state.mcp.invoke(_name, params) };
+  },
 }));
 vi.mock("@/providers/network/safe-upstream-fetch", () => ({
   safeUpstreamFetch: async (url: string, init: { body?: string; headers?: Record<string, string> } = {}) => {
@@ -36,6 +50,7 @@ beforeEach(() => {
   state.calls = [];
   state.ocr = { ok: true, body: { content: "OCR 识别结果" } };
   state.flash = { ok: true, body: { choices: [{ message: { role: "assistant", content: "Flash 描述" } }] } };
+  state.mcp = { priceMicros: 0, invoke: async () => "MCP 识图结果" };
 });
 
 describe("messagesHaveImageBlocks", () => {
@@ -138,5 +153,51 @@ describe("adaptImagesForTextModel", () => {
     } finally {
       delete process.env.BIGMODEL_API_KEY;
     }
+  });
+
+  it("routes public https images through the wallet-billed MCP first", async () => {
+    state.mcp.priceMicros = 1250;
+    const PUBLIC = "https://cdn.example.com/photo.png";
+    const adapted = await adaptImagesForTextModel([imageMessage(PUBLIC)], { userId: "user-1", callerKind: "apikey", callerId: "key-1", signal: new AbortController().signal });
+    expect((adapted[0].content as unknown[])[1]).toMatchObject({ type: "text", text: "[图片 1 内容] MCP 识图结果" });
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]).toMatchObject({
+      url: "mcp://analyze_image",
+      body: { image_source: PUBLIC, priceMicros: 1250, userId: "user-1", callerKind: "apikey", callerId: "key-1", upstreamModel: "glm/analyze_image" },
+    });
+  });
+
+  it("skips MCP for data URLs and when the subject is missing", async () => {
+    state.mcp.priceMicros = 1250;
+    // data URL：MCP 不支持，直接走智谱账号链
+    await adaptImagesForTextModel([imageMessage(IMAGE)], { userId: "user-1", callerKind: "session", callerId: "user-1", signal: new AbortController().signal });
+    expect(state.calls[0].url).toContain("layout_parsing");
+    // 无计费主体（subject 缺省）：跳过 MCP
+    resetVisionAdaptationForTest();
+    state.calls = [];
+    await adaptImagesForTextModel([imageMessage("https://cdn.example.com/photo.png")]);
+    expect(state.calls[0].url).toContain("layout_parsing");
+  });
+
+  it("falls back to the operator chain when the MCP call fails or is disabled", async () => {
+    // 策略未开放（单价 0）
+    await adaptImagesForTextModel([imageMessage("https://cdn.example.com/photo.png")], { userId: "user-1", callerKind: "session", callerId: "user-1", signal: new AbortController().signal });
+    expect(state.calls[0].url).toContain("layout_parsing");
+    // MCP 上游失败：降级 OCR
+    resetVisionAdaptationForTest();
+    state.calls = [];
+    state.mcp = { priceMicros: 1250, invoke: null };
+    const adapted = await adaptImagesForTextModel([imageMessage("https://cdn.example.com/photo.png")], { userId: "user-1", callerKind: "session", callerId: "user-1", signal: new AbortController().signal });
+    expect((adapted[0].content as unknown[])[1]).toMatchObject({ type: "text", text: "[图片 1 内容] OCR 识别结果" });
+    expect(state.calls.map(call => call.url)).toEqual(["mcp://analyze_image", expect.stringContaining("layout_parsing")]);
+  });
+
+  it("caches MCP results like any other description", async () => {
+    state.mcp.priceMicros = 1250;
+    const PUBLIC = "https://cdn.example.com/photo.png";
+    const subject = { userId: "user-1", callerKind: "session" as const, callerId: "user-1", signal: new AbortController().signal };
+    await adaptImagesForTextModel([imageMessage(PUBLIC)], subject);
+    await adaptImagesForTextModel([imageMessage(PUBLIC)], subject);
+    expect(state.calls).toHaveLength(1);
   });
 });

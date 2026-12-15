@@ -3,15 +3,19 @@ import { createHash } from "node:crypto";
 import { connectMongo } from "@/providers/database/mongodb/connection";
 import { ChannelModel } from "@/providers/database/mongodb/models/channel";
 import { safeUpstreamFetch } from "@/providers/network/safe-upstream-fetch";
+import { availableTools } from "@/providers/mcp/settings";
+import { callChargedMcpTool, McpToolUnavailableError, type ChargedMcpCall } from "@/providers/mcp/charged-call";
+import { invoke as invokeMcpTool } from "@/providers/mcp/upstream";
 
 /**
  * 网关层识图（2026-12-15）：文本模型（inputModalities 不含 image）收到
  * OpenAI image_url 多模态块时，先把图片转成文字再透传，避免文本上游收到
- * 无法处理的图片块。识图链全部走运营者的智谱账号（glm-official 渠道 Key，
- * 费用不进调用方的 Relay 账单）：
- *   1. GLM-OCR（layout_parsing 专用接口，按量计费）——账号有按量余额时生效；
- *   2. glm-5.3-flash（渠道 baseUrl 的 Coding 套餐额度，支持 data URL）兜底；
- *   3. 两链都失败则留「未能识别」占位符，请求照常透传。
+ * 无法处理的图片块。识别链（逐级回退）：
+ *   1. MCP analyze_image（智谱官方 MCP）——按次计费走调用方（用户）钱包，
+ *      管理后台 /admin/mcp 开启并配置单价后生效；仅接受公网 https 图片链接；
+ *   2. GLM-OCR（运营者智谱账号，标准 API 按量计费，需 BIGMODEL_API_KEY 有余额）；
+ *   3. glm-5.3-flash（glm-official 渠道的 Coding 套餐额度，支持 data URL）兜底；
+ *   4. 全部失败则留「未能识别」占位符，请求照常透传。
  * 多模态模型不进本链，图片块原样透传（由调用方在 /api/v1/chat/completions 判断）。
  */
 
@@ -20,6 +24,8 @@ const OCR_ENDPOINT = "https://open.bigmodel.cn/api/paas/v4/layout_parsing";
 const OCR_MODEL = "glm-ocr";
 const FALLBACK_MODEL = "glm-5.3-flash";
 const DESCRIBE_PROMPT = "请详细客观地描述这张图片的全部内容：逐字转写图中所有文字与数字，说明图表结构与数据、界面元素、物体与场景。只描述确实可见的内容，不要猜测或补充图外信息。";
+/** MCP analyze_image 单价缓存 5 分钟：与渠道凭据同节奏，避免每请求读策略。 */
+const MCP_PRICE_TTL_MS = 5 * 60_000;
 /** 单张图片识图总超时（建连超时另算，见 safeUpstreamFetch 的 connectTimeoutMs）。 */
 const PER_IMAGE_TIMEOUT_MS = 30_000;
 /** 单次请求最多识别的未缓存图片数：超出部分直接占位，防滥用。 */
@@ -34,13 +40,23 @@ const CHANNEL_TTL_MS = 5 * 60_000;
 
 export type VisionMessage = { role: string; content: unknown };
 
+/** 计费主体：谁触发识图，MCP 按次扣谁的钱包。 */
+export interface VisionBillingSubject {
+  userId: string;
+  callerKind: "session" | "apikey" | "sandbox_key" | "agent_service";
+  callerId: string;
+  signal: AbortSignal;
+}
+
 interface ChannelCredentials { baseUrl: string; apiKey: string }
 let channelCache: { value: ChannelCredentials | null; at: number } | null = null;
+let mcpPriceCache: { priceMicros: number; at: number } | null = null;
 const descriptionCache = new Map<string, { text: string | null; expires: number }>();
 
 /** 仅供测试重置内部缓存。 */
 export function resetVisionAdaptationForTest(): void {
   channelCache = null;
+  mcpPriceCache = null;
   descriptionCache.clear();
 }
 
@@ -54,6 +70,34 @@ function asImageBlock(block: unknown): ImageBlock | null {
 function imageUrl(block: ImageBlock): string | null {
   const url = block.image_url?.url;
   return typeof url === "string" && url.length > 0 ? url : null;
+}
+
+/** MCP analyze_image 仅接受公网 https 链接（catalog 的 url schema 约束）；
+ *  data URL 等本地编码图片直接跳过 MCP，走智谱账号识别链。 */
+function isPublicHttpsUrl(url: string): boolean {
+  if (!url.startsWith("https://")) return false;
+  try {
+    const parsed = new URL(url);
+    return !parsed.username && !parsed.password && parsed.hostname.includes(".") && !/^(localhost|0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 读取 analyze_image 当前单价（策略未开放时为 null，跳过 MCP 链）。 */
+async function mcpAnalyzeImagePrice(): Promise<number | null> {
+  if (mcpPriceCache && Date.now() - mcpPriceCache.at < MCP_PRICE_TTL_MS) return mcpPriceCache.priceMicros;
+  let priceMicros: number | null = null;
+  try {
+    await connectMongo();
+    const tools = await availableTools();
+    const found = tools.find(tool => tool.name === "analyze_image");
+    if (found) priceMicros = found.priceMicros;
+  } catch (error) {
+    console.error("读取识图 MCP 策略失败", error);
+  }
+  mcpPriceCache = { priceMicros: priceMicros ?? 0, at: Date.now() };
+  return priceMicros;
 }
 
 /** 消息里是否携带 image_url 块（决定是否需要走识图链）。 */
@@ -133,8 +177,24 @@ function flashDescribe(imageUrlValue: string, channel: ChannelCredentials): Prom
   }, 20_000).then(extractVisionText);
 }
 
-/** 识图链：GLM-OCR → glm-5.3-flash → null（由调用方落占位符）。 */
-async function recognize(imageUrlValue: string, channel: ChannelCredentials): Promise<string | null> {
+/** 识图链：MCP analyze_image（用户钱包）→ GLM-OCR → glm-5.3-flash → null。 */
+async function recognize(imageUrlValue: string, channel: ChannelCredentials, subject: VisionBillingSubject | null): Promise<string | null> {
+  if (subject && isPublicHttpsUrl(imageUrlValue)) {
+    const priceMicros = await mcpAnalyzeImagePrice();
+    if (priceMicros !== null && priceMicros > 0) {
+      try {
+        const result: ChargedMcpCall = await callChargedMcpTool("analyze_image", { image_source: imageUrlValue, prompt: DESCRIBE_PROMPT }, priceMicros, {
+          userId: subject.userId, callerKind: subject.callerKind, callerId: subject.callerId,
+          upstreamModel: "glm/analyze_image", signal: subject.signal,
+        }, invokeMcpTool);
+        if (result.text.trim().length > 0) return result.text.trim();
+      } catch (error) {
+        // 预留失败（余额不足）、MCP 不可用或上游失败：降级到运营者识别链，
+        // 不阻塞用户请求——错误仅在用量账本留痕（charged-call 已处理）。
+        if (!(error instanceof McpToolUnavailableError)) console.error("MCP 识图失败，回退智谱账号识别链", error instanceof Error ? error.message : error);
+      }
+    }
+  }
   return await ocrRecognize(imageUrlValue, ocrApiKey(channel)) ?? await flashDescribe(imageUrlValue, channel);
 }
 
@@ -170,9 +230,11 @@ function rememberDescription(imageUrlValue: string, text: string | null): void {
 /**
  * 把消息中的 image_url 块替换为文字描述（保留其余内容与顺序）。
  * 泛型保证调用方（completions 路由的 zod 类型）原样拿回同型消息数组。
+ * subject 提供时（v1 路由的所有调用方都有计费身份）MCP analyze_image
+ * 优先按次扣 subject（用户）钱包；未提供时跳过 MCP 直接走运营者识别链。
  * 描述结果：undefined = 超出单次识图上限（未调用）；null = 识图链失败。
  */
-export async function adaptImagesForTextModel<T extends VisionMessage>(messages: T[]): Promise<T[]> {
+export async function adaptImagesForTextModel<T extends VisionMessage>(messages: T[], subject?: VisionBillingSubject): Promise<T[]> {
   if (!messagesHaveImageBlocks(messages)) return messages;
   // 收集出现顺序去重后的图片 URL；同图多次出现只识别一次
   const orderedUrls: string[] = [];
@@ -195,9 +257,11 @@ export async function adaptImagesForTextModel<T extends VisionMessage>(messages:
     uncached.push(url);
   }
   if (uncached.length) {
-    const channel = await visionChannel();
+    const [channel, mcpPrice] = await Promise.all([visionChannel(), subject ? mcpAnalyzeImagePrice() : null]);
+    // MCP 单价未配置（未开放）时也把 subject 置空：recognize 内再查一次没意义
+    const activeSubject = mcpPrice !== null ? subject ?? null : null;
     const descriptions = channel
-      ? await Promise.all(uncached.map(url => recognize(url, channel)))
+      ? await Promise.all(uncached.map(url => recognize(url, channel, activeSubject)))
       : uncached.map(() => null);
     for (const [index, url] of uncached.entries()) {
       const text = descriptions[index] ?? null;

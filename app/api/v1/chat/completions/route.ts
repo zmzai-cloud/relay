@@ -162,11 +162,13 @@ export async function POST(req: NextRequest) {
 
   const usage = await UsageModel.create({ requestId, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, sandboxKeyId: caller.kind === "sandbox_key" ? caller.id : null, callerKind: caller.kind, callerId: caller.id, taskRunId: caller.taskRunId, channelId: null, model: parsed.data.model, upstreamModel: "pending", status: "processing" });
 
-  // 网关层识图（2026-12-15）：文本模型收到 image_url 块时，先用智谱识图链
-  // （GLM-OCR → glm-5.3-flash，均走 glm-official 渠道的运营者智谱账号）把
-  // 图片转成文字再路由，上游与计费只见文本；多模态模型原样透传不进本链。
+  // 网关层识图（2026-12-15）：文本模型收到 image_url 块时先转文字再路由。
+  // 识别链优先 MCP analyze_image（按次扣调用方钱包，/admin/mcp 开启后生效），
+  // 回退 GLM-OCR / glm-5.3-flash（运营者智谱账号）；多模态模型原样透传不进本链。
   if (!price.inputModalities?.includes("image") && messagesHaveImageBlocks(parsed.data.messages)) {
-    parsed.data.messages = await adaptImagesForTextModel(parsed.data.messages);
+    parsed.data.messages = await adaptImagesForTextModel(parsed.data.messages, {
+      userId: caller.userId, callerKind: caller.kind, callerId: caller.id, signal: req.signal,
+    });
     messagesJson = JSON.stringify(parsed.data.messages);
   }
 
