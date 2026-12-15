@@ -14,6 +14,7 @@ import { ChannelAttemptModel } from "@/providers/database/mongodb/models/channel
 import { ChannelModel, resolveChannelCosts, type ModelCostOverride } from "@/providers/database/mongodb/models/channel";
 import { claimModelRecovery, releaseModelRecovery, recordModelSuccess, recordModelFailure, startRecoveryHeartbeat, type RecoveryLease, type ModelHealthKey } from "@/providers/channels/model-health";
 import { smartRoute } from "@/providers/channels/smart-routing";
+import { adaptImagesForTextModel, messagesHaveImageBlocks } from "@/providers/channels/vision-adaptation";
 import { selectModelCandidates, type RoutingHealth } from "@/providers/channels/model-routing";
 import { classifyUpstreamError, readUpstreamErrorBody, type UpstreamErrorCategory } from "@/providers/channels/upstream-errors";
 import { ModelHealthModel } from "@/providers/database/mongodb/models/model-health";
@@ -152,7 +153,7 @@ export async function POST(req: NextRequest) {
   }
   // 编程 agent（zcode/Codex）上下文可达 MB 级（多轮对话 + 代码文件），128 KiB 会挡掉正常使用；
   // 提到 8 MiB 与模型 1M 输入上下文匹配，同时保留防滥用底线。
-  const messagesJson = JSON.stringify(parsed.data.messages);
+  let messagesJson = JSON.stringify(parsed.data.messages);
   if (Buffer.byteLength(messagesJson, "utf8") > 8 * 1024 * 1024) return error("PROMPT_TOO_LARGE", 400, "消息内容超过 8 MiB 限制");
 
   const requestId = parsed.data.requestId ?? randomUUID();
@@ -160,6 +161,14 @@ export async function POST(req: NextRequest) {
   if (existing) return error(existing.status === "processing" ? "REQUEST_IN_PROGRESS" : "REQUEST_ALREADY_PROCESSED", 409, "此 requestId 已处理，不能重复调用");
 
   const usage = await UsageModel.create({ requestId, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, sandboxKeyId: caller.kind === "sandbox_key" ? caller.id : null, callerKind: caller.kind, callerId: caller.id, taskRunId: caller.taskRunId, channelId: null, model: parsed.data.model, upstreamModel: "pending", status: "processing" });
+
+  // 网关层识图（2026-12-15）：文本模型收到 image_url 块时，先用智谱识图链
+  // （GLM-OCR → glm-5.3-flash，均走 glm-official 渠道的运营者智谱账号）把
+  // 图片转成文字再路由，上游与计费只见文本；多模态模型原样透传不进本链。
+  if (!price.inputModalities?.includes("image") && messagesHaveImageBlocks(parsed.data.messages)) {
+    parsed.data.messages = await adaptImagesForTextModel(parsed.data.messages);
+    messagesJson = JSON.stringify(parsed.data.messages);
+  }
 
   // 确定候选渠道：指定 channel 则直连，否则按 priority 自动路由（提前到预留前，预留需按渠道执行倍率）
   const specifiedChannelName = parsed.data.channel;
