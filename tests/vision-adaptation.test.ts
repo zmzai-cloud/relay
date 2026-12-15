@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   channel: null as { baseUrl: string; apiKey: string } | null,
-  calls: [] as { url: string; body: Record<string, unknown> | null }[],
+  calls: [] as { url: string; body: Record<string, unknown> | null; authorization?: string }[],
   ocr: { ok: true, body: { content: "OCR 识别结果" } } as { ok: boolean; body: unknown },
   flash: { ok: true, body: { choices: [{ message: { role: "assistant", content: "Flash 描述" } }] } } as { ok: boolean; body: unknown },
 }));
@@ -12,8 +12,8 @@ vi.mock("@/providers/database/mongodb/models/channel", () => ({
   ChannelModel: { findOne: () => ({ select: () => ({ lean: async () => state.channel }) }) },
 }));
 vi.mock("@/providers/network/safe-upstream-fetch", () => ({
-  safeUpstreamFetch: async (url: string, init: { body?: string } = {}) => {
-    state.calls.push({ url, body: init.body ? JSON.parse(init.body) as Record<string, unknown> : null });
+  safeUpstreamFetch: async (url: string, init: { body?: string; headers?: Record<string, string> } = {}) => {
+    state.calls.push({ url, body: init.body ? JSON.parse(init.body) as Record<string, unknown> : null, authorization: init.headers?.Authorization });
     if (url.includes("layout_parsing")) {
       if (!state.ocr.ok) return new Response(JSON.stringify({ error: { code: "1113", message: "余额不足" } }), { status: 200 });
       return new Response(JSON.stringify(state.ocr.body), { status: 200 });
@@ -126,5 +126,17 @@ describe("adaptImagesForTextModel", () => {
     const adapted = await adaptImagesForTextModel([imageMessage(IMAGE)]);
     expect((adapted[0].content as unknown[])[1]).toMatchObject({ type: "text", text: expect.stringContaining("图片未能识别") });
     expect(state.calls).toHaveLength(0);
+  });
+
+  it("prefers BIGMODEL_API_KEY for the standard-API OCR call when configured", async () => {
+    process.env.BIGMODEL_API_KEY = "standard-api-key";
+    try {
+      await adaptImagesForTextModel([imageMessage(IMAGE)]);
+      expect(state.calls[0].url).toContain("layout_parsing");
+      expect(state.calls[0].authorization).toBe("Bearer standard-api-key");
+      expect((state.calls[0].body as { model?: string }).model).toBe("glm-ocr");
+    } finally {
+      delete process.env.BIGMODEL_API_KEY;
+    }
   });
 });

@@ -75,6 +75,13 @@ async function visionChannel(): Promise<ChannelCredentials | null> {
   return value;
 }
 
+/** GLM-OCR 走标准 API（按量计费）：优先 BIGMODEL_API_KEY（与联网搜索同一把），
+ *  未配置时退用 glm-official 渠道 Key（Coding 套餐 Key 在标准 API 上会 1113，
+ *  识图链自然落到 Flash 兜底——账号充值按量余额后 GLM-OCR 自动接管）。 */
+function ocrApiKey(channel: ChannelCredentials): string {
+  return process.env.BIGMODEL_API_KEY?.trim() || channel.apiKey;
+}
+
 /** 兼容 layout_parsing 与 chat/completions 两种返回形态，取正文文本。 */
 function extractVisionText(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
@@ -128,7 +135,7 @@ function flashDescribe(imageUrlValue: string, channel: ChannelCredentials): Prom
 
 /** 识图链：GLM-OCR → glm-5.3-flash → null（由调用方落占位符）。 */
 async function recognize(imageUrlValue: string, channel: ChannelCredentials): Promise<string | null> {
-  return await ocrRecognize(imageUrlValue, channel.apiKey) ?? await flashDescribe(imageUrlValue, channel);
+  return await ocrRecognize(imageUrlValue, ocrApiKey(channel)) ?? await flashDescribe(imageUrlValue, channel);
 }
 
 function cacheKey(imageUrlValue: string): string {
