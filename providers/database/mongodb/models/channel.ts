@@ -79,6 +79,10 @@ export interface ChannelRecord {
    *  "zai" = 转发前翻译（minimal/off→disabled，low/medium/high→enabled）；
    *  null/缺省 = 透传（OpenAI 兼容上游）。 */
   thinkingFormat: "zai" | null;
+  /** 推理档位映射（如 { minimal: "low" }）：上游不接受客户端档位名时
+   *  按渠道映射发送（Bohrium 网关的 GLM 系模型只接受 low/high/max）。
+   *  缺省 {} = 不映射，透传。 */
+  reasoningEffortMap: Record<string, string>;
   /** 连续失败次数：成功一次即清零，达 CHANNEL_COOLDOWN_THRESHOLD 进入冷却 */
   consecutiveFailures: number;
   /** 冷却截止时间：此时间前自动路由跳过该渠道（全部候选都在冷却时豁免） */
@@ -121,6 +125,7 @@ const channelSchema = new Schema<ChannelRecord>(
     costMultiplier: { type: Number, required: true, default: 1, min: 0.01, max: 100 },
     executeMultiplier: { type: Number, required: true, default: 1, min: 0.01, max: 100 },
     thinkingFormat: { type: String, enum: ["zai"], default: null },
+    reasoningEffortMap: { type: Schema.Types.Mixed, default: {} },
     consecutiveFailures: { type: Number, required: true, default: 0, min: 0 },
     cooldownUntil: { type: Date, default: null },
     enabled: { type: Boolean, required: true, default: true },

@@ -3,7 +3,7 @@ import {NextRequest} from "next/server";
 const state=vi.hoisted(()=>({channels:[] as any[],health:[] as any[],calls:[] as string[],bodies:[] as any[],price:null as any,failures:[] as any[],successes:[] as any[],attempts:[] as any[],settlements:[] as any[],quotaFirst:false,invalidFirst:false,streamNoUsage:false,allowRecovery:false,claims:0,releases:0}));
 vi.mock("@/providers/auth/session",()=>({getCurrentUser:async()=>({id:"user",name:"User"})}));
 vi.mock("@/providers/database/mongodb/connection",()=>({connectMongo:async()=>{}}));
-vi.mock("@/providers/database/mongodb/models/model-price",()=>({reasoningEfforts:["low"],ModelPriceModel:{findOne:()=>({lean:async()=>state.price})}}));
+vi.mock("@/providers/database/mongodb/models/model-price",()=>({reasoningEfforts:["low","minimal"],ModelPriceModel:{findOne:()=>({lean:async()=>state.price})}}));
 vi.mock("@/providers/database/mongodb/models/usage",()=>({UsageModel:{findOne:()=>({lean:async()=>null}),create:async()=>({_id:"usage"}),updateOne:async()=>({})}}));
 vi.mock("@/providers/database/mongodb/models/channel",()=>({ChannelModel:{findOne:()=>({select:()=>({lean:async()=>state.channels[0]})}),find:()=>({select:()=>({sort:()=>({lean:async()=>state.channels})})})},resolveChannelCosts:()=>null}));
 vi.mock("@/providers/database/mongodb/models/model-health",()=>({ModelHealthModel:{find:()=>({select:()=>({lean:async()=>state.health})})}}));
@@ -77,5 +77,28 @@ describe("网关层识图", () => {
     const upstreamBody = JSON.stringify(state.bodies[0]);
     expect(upstreamBody).toContain("image_url");
     expect(upstreamBody).toContain("base64,ROUTE");
+  });
+});
+
+describe("渠道级推理档位映射", () => {
+  const effortRequest = (effort: string) => new NextRequest("http://localhost/api/v1/chat/completions", {
+    method: "POST", body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], reasoning_effort: effort }),
+  });
+
+  it("渠道配置 reasoningEffortMap 时按映射改写，未映射的档位原样透传", async () => {
+    state.channels = [{ ...channels[0], reasoningEffortMap: { minimal: "low" } }];
+    state.price = { ...state.price, allowedReasoningEfforts: ["low", "minimal"] };
+    expect((await POST(effortRequest("minimal"))).status).toBe(200);
+    expect(state.bodies[0]).toMatchObject({ model: "up", reasoning_effort: "low" });
+    // 未在映射里的档位不改写
+    expect((await POST(effortRequest("low"))).status).toBe(200);
+    expect(state.bodies[1]).toMatchObject({ model: "up", reasoning_effort: "low" });
+  });
+
+  it("未配置映射或映射为空对象时不改写", async () => {
+    state.channels = [channels[0]];
+    state.price = { ...state.price, allowedReasoningEfforts: ["low"] };
+    expect((await POST(effortRequest("low"))).status).toBe(200);
+    expect(state.bodies[0]).toMatchObject({ model: "up", reasoning_effort: "low" });
   });
 });

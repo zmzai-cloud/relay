@@ -247,6 +247,13 @@ export async function POST(req: NextRequest) {
           upstreamBody = { ...rest, thinking: { type: effort === "minimal" ? "disabled" : "enabled", clear_thinking: false } };
         }
       }
+      // 渠道级推理档位映射：上游不接受客户端档位名时改写（Bohrium 的 GLM 系
+      // 只认 low/high/max，minimal 会被 400 拒绝——渠道配 { minimal: "low" }）。
+      {
+        const effort = upstreamBody.reasoning_effort as string | undefined;
+        const map = (channel as { reasoningEffortMap?: Record<string, string> | null }).reasoningEffortMap;
+        if (effort && map && typeof map[effort] === "string") upstreamBody = { ...upstreamBody, reasoning_effort: map[effort] };
+      }
       // 建连/首字节超时（channel.timeoutMs）：response header 到达即摘除，
       // 不覆盖流式读取——AbortSignal.timeout 曾把活跃长输出（PPT 几百行
       // 脚本）在 60/120s 硬切报 terminated/aborted。流式卡死保护由

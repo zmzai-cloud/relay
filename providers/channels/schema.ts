@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { connectMongo } from "@/providers/database/mongodb/connection";
-import { ModelPriceModel } from "@/providers/database/mongodb/models/model-price";
+import { ModelPriceModel, reasoningEfforts } from "@/providers/database/mongodb/models/model-price";
 
 const channelConfigFields = {
   name: z.string().min(1).max(80),
@@ -23,6 +23,8 @@ const channelConfigFields = {
   costMultiplier: z.coerce.number().min(0.01).max(100).default(1),
   // 执行倍率：对用户实际收费 = 模型标准价 × 执行倍率（渠道按官方标准价折扣销售时配置）
   executeMultiplier: z.coerce.number().min(0.01).max(100).default(1),
+  // 推理档位映射：客户端档位 → 上游档位（如 { minimal: "low" }）
+  reasoningEffortMap: z.record(z.enum(reasoningEfforts), z.enum(reasoningEfforts)).default({}),
   enabled: z.boolean(),
   timeoutMs: z.number().int().min(1000).max(300000),
 };
