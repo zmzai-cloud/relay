@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
   };
   const headers = new Headers(req.headers);
   headers.set("content-type", "application/json");
-  const internal = new Request(new URL("/api/v1/chat/completions", req.url), { method: "POST", headers, body: JSON.stringify(requestBody) });
+  const internal = new Request(new URL("/api/v1/chat/completions", req.url), { method: "POST", headers, signal: req.signal, body: JSON.stringify(requestBody) });
   const chatResponse = await chatCompletions(new NextRequest(internal));
   if (!chatResponse.ok) return chatResponse;
   if (body.stream === true && chatResponse.body) return new NextResponse(await streamResponse(body.model, chatResponse.body), { status: 200, headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });

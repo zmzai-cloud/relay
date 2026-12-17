@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -134,7 +134,6 @@ export async function POST(req: NextRequest) {
     return error("INVALID_BODY", 400, `请求体格式不正确：${issue ? issue.path.join(".") + " " + issue.message : "未知字段"}`);
   }
   const requestedMaxTokens = parsed.data.max_tokens ?? parsed.data.max_output_tokens ?? parsed.data.max_completion_tokens;
-  if (requestedMaxTokens && !parsed.data.max_tokens) parsed.data.max_tokens = requestedMaxTokens;
   if (caller.allowedModels && !caller.allowedModels.includes(parsed.data.model)) return error("MODEL_NOT_ALLOWED", 403, "此 Token 不允许调用该模型");
   if ((caller.kind === "apikey" || caller.kind === "sandbox_key" || caller.kind === "agent_service") && !(await consumeRateLimit(caller.id, caller.rpm ?? 60))) return error("RATE_LIMITED", 429, "此调用方已达到每分钟调用上限");
 
@@ -147,10 +146,17 @@ export async function POST(req: NextRequest) {
   }
   if (!price.enabled) return error("MODEL_NOT_PRICED", 400, "该模型尚未开放或未配置价格");
   if (parsed.data.reasoning_effort && !price.allowedReasoningEfforts.includes(parsed.data.reasoning_effort)) return error("REASONING_EFFORT_NOT_ALLOWED", 400, "该模型不支持此推理强度");
-  // 客户端可能发送超过模型上限的 max_tokens（如 Codex/zcode 默认值），自动截断到模型上限而非报错
-  if ((parsed.data.max_tokens ?? 4096) > price.maxOutputTokens) {
-    parsed.data.max_tokens = price.maxOutputTokens;
-  }
+  // Code 把模型输出上限当作默认值。只调整登录会话的默认预算，保留 API 用户明确指定的上限。
+  const adaptive = caller.kind === "session" && requestedMaxTokens !== undefined &&
+    requestedMaxTokens >= price.maxOutputTokens;
+  parsed.data.max_tokens = Math.min(requestedMaxTokens ?? 4096, price.maxOutputTokens);
+  delete parsed.data.max_output_tokens;
+  delete parsed.data.max_completion_tokens;
+
+  // 兼容没有 requestId 的旧版 Code。只在同一用户有完全相同的流式请求在途时去重。
+  const retryKey = caller.kind === "session" && parsed.data.stream && !parsed.data.requestId
+    ? createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex")
+    : undefined;
   // 编程 agent（zcode/Codex）上下文可达 MB 级（多轮对话 + 代码文件），128 KiB 会挡掉正常使用；
   // 提到 8 MiB 与模型 1M 输入上下文匹配，同时保留防滥用底线。
   let messagesJson = JSON.stringify(parsed.data.messages);
@@ -158,9 +164,14 @@ export async function POST(req: NextRequest) {
 
   const requestId = parsed.data.requestId ?? randomUUID();
   const existing = await UsageModel.findOne({ callerKind: caller.kind, callerId: caller.id, requestId }).lean();
-  if (existing) return error(existing.status === "processing" ? "REQUEST_IN_PROGRESS" : "REQUEST_ALREADY_PROCESSED", 409, "此 requestId 已处理，不能重复调用");
+  if (existing?.status === "processing") return error("REQUEST_IN_PROGRESS", 409, "上一笔请求仍在处理中，本次没有重复预留。请等待上一笔结束。");
+  if (existing) return error("REQUEST_ALREADY_PROCESSED", 409, "此 requestId 已处理，不能重复调用");
 
-  const usage = await UsageModel.create({ requestId, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, sandboxKeyId: caller.kind === "sandbox_key" ? caller.id : null, callerKind: caller.kind, callerId: caller.id, taskRunId: caller.taskRunId, channelId: null, model: parsed.data.model, upstreamModel: "pending", status: "processing" });
+  const usage = await UsageModel.create({ requestId, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, sandboxKeyId: caller.kind === "sandbox_key" ? caller.id : null, callerKind: caller.kind, callerId: caller.id, taskRunId: caller.taskRunId, channelId: null, model: parsed.data.model, upstreamModel: "pending", status: "processing" }).catch((err) => {
+    if (err?.code === 11000 && err.keyPattern?.requestId) return null;
+    throw err;
+  });
+  if (!usage) return error("REQUEST_IN_PROGRESS", 409, "相同请求已提交，本次没有重复预留。");
 
   // 网关层识图（2026-12-15）：文本模型收到 image_url 块时先转文字再路由。
   // 识别链优先 MCP analyze_image（按次扣调用方钱包，/admin/mcp 开启后生效），
@@ -197,26 +208,43 @@ export async function POST(req: NextRequest) {
     return upstreamUnavailable(selected.blocked.map(h=>h.category),next);
   }
 
-  // 预留贴近实际可能消耗：输入按请求体估算 tokens（字节/3，cap 模型上限），
-  // 输出按请求 max_tokens（已 clamp，未传按 4096）。不再按模型 maxInput/maxOutput 全额预留——
-  // 那会要求余额覆盖理论最大费用（如 terra ≈ ¥1.4 万），正常用户全部 402。
   const reservePrice = effectivePrice(price, Math.max(...candidates.map((channel) => channel.executeMultiplier ?? 1)));
   const estimatedInputTokens = Math.min(price.maxInputTokens, Math.max(1, Math.ceil(Buffer.byteLength(messagesJson, "utf8") / 3)));
-  const reserveOutputTokens = Math.min(parsed.data.max_tokens ?? 4096, price.maxOutputTokens);
+  // 普通对话、长上下文和深度推理分别给出不同的单次上限。预留与实际上游限制必须一致。
+  const effort = parsed.data.reasoning_effort;
+  const defaultBudget = effort === "max" || effort === "xhigh" ? 32768
+    : effort === "high" || estimatedInputTokens >= 32768 ? 16384 : 8192;
+  const reserveOutputTokens = adaptive ? Math.min(defaultBudget, parsed.data.max_tokens) : parsed.data.max_tokens;
   if (!specifiedChannelName && candidates.length > 1) {
     candidates = await smartRoute(candidates, parsed.data.model, estimatedInputTokens, reserveOutputTokens);
   }
   const reserved = maximumChargeMicros({ maxInputTokens: estimatedInputTokens, maxOutputTokens: reserveOutputTokens, ...reservePrice, cacheWritePricePer1kMicros: reservePrice.cacheWritePricePer1kMicros || undefined });
-  try { await reserveBalance({ usageId: usage._id, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null, amountMicros: reserved }); }
-  catch (e) {
+  try {
+    const allowed = await reserveBalance({
+      usageId: usage._id, userId: caller.userId, apiKeyId: caller.kind === "apikey" ? caller.id : null,
+      amountMicros: reserved, retryKey, showWallet: caller.kind === "session",
+      adaptiveOutput: adaptive ? { tokens: reserveOutputTokens, pricePer1kMicros: reservePrice.outputPricePer1kMicros } : undefined,
+    });
+    parsed.data.max_tokens = allowed ?? reserveOutputTokens;
+  } catch (e) {
     await UsageModel.deleteOne({ _id: usage._id });
-    if (e instanceof BillingError) return error(e.code, 402, e.message);
+    if (e instanceof BillingError) {
+      const temporary = e.code === "REQUEST_IN_PROGRESS" || e.code === "BALANCE_RESERVED";
+      return error(e.code, temporary ? 409 : 402, e.message);
+    }
     throw e;
   }
+
+  const cancelled = async () => {
+    await releaseReservation(usage._id);
+    await UsageModel.updateOne({ _id: usage._id }, { $set: { status: "failed", lastError: "客户端取消请求，已释放预留" } });
+    return error("CLIENT_CANCELLED", 499, "请求已取消，预留已释放。");
+  };
 
   const failures: UpstreamErrorCategory[] = [];
   const retries: Date[] = [];
   for (const channel of candidates) {
+    if (req.signal.aborted) return cancelled();
     const upstreamModel = channel.models.find((item) => item.public === parsed.data.model)?.upstream ?? parsed.data.model;
     const healthKey: ModelHealthKey = {startedAt:new Date(),channelId:channel._id,publicModel:parsed.data.model,fingerprint:probeFingerprint({baseUrl:channel.baseUrl,apiKey:channel.apiKey,publicModel:parsed.data.model,upstreamModel})};
     const previous=health.find(h=>String(h.channelId)===String(channel._id)&&h.publicModel===parsed.data.model&&h.fingerprint===healthKey.fingerprint);
@@ -258,19 +286,25 @@ export async function POST(req: NextRequest) {
       // 不覆盖流式读取——AbortSignal.timeout 曾把活跃长输出（PPT 几百行
       // 脚本）在 60/120s 硬切报 terminated/aborted。流式卡死保护由
       // streamResponse 的 idle watchdog（120s 无新数据才中断）负责。
-      const upstream = await safeUpstreamFetch(`${channel.baseUrl.replace(/\/$/, "")}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${channel.apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify(upstreamBody), connectTimeoutMs: channel.timeoutMs, signal: heartbeat?.signal });
+      const upstream = await safeUpstreamFetch(`${channel.baseUrl.replace(/\/$/, "")}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${channel.apiKey}`, "Content-Type": "application/json" }, body: JSON.stringify(upstreamBody), connectTimeoutMs: channel.timeoutMs, signal: heartbeat ? AbortSignal.any([req.signal, heartbeat.signal]) : req.signal });
+      if (req.signal.aborted) {
+        await upstream.body?.cancel().catch(() => undefined);
+        throw req.signal.reason;
+      }
       if (!upstream.ok) {
         const classified = classifyUpstreamError(upstream.status, await readUpstreamErrorBody(upstream), upstream.headers.get("retry-after"));
+        req.signal.throwIfAborted();
         failures.push(classified.category); if(classified.retryAt) retries.push(classified.retryAt);
         await ChannelAttemptModel.create({ routingFingerprint: classified.affectsHealth ? healthKey.fingerprint : undefined, usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: `HTTP ${upstream.status}: ${classified.category}`, costStatus: "not_charged" });
         if(classified.affectsHealth) await recordModelFailure(healthKey, classified).catch(()=>console.error("记录模型健康状态失败"));
         else if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败"));
         continue;
       }
-      if (parsed.data.stream && upstream.body) { streamOwnsHeartbeat=true; return streamResponse(upstream.body, usage._id, channel, upstreamModel, parsed.data.model, effective, started, traceId, healthKey, recoveryLease,heartbeat); }
+      if (parsed.data.stream && upstream.body) { streamOwnsHeartbeat=true; return streamResponse(upstream.body, usage._id, channel, upstreamModel, parsed.data.model, effective, started, traceId, healthKey, recoveryLease,heartbeat,req.signal); }
       const json = await upstream.json().catch(() => null);
       const tokens = json?.usage as Record<string, unknown> | undefined;
       if (!tokens) {
+        req.signal.throwIfAborted();
         await missingUsage(usage._id, healthKey, upstreamModel, started, recoveryLease, "upstream omitted usage");
         return error("USAGE_UNAVAILABLE", 502, "上游未返回用量，已取消扣费");
       }
@@ -287,7 +321,23 @@ export async function POST(req: NextRequest) {
       await recordModelSuccess(healthKey).catch(()=>console.error("记录模型健康状态失败"));
       if (specifiedChannelName) return NextResponse.json(json);
       return NextResponse.json(json);
-    } catch (e) { if(received) throw e; failures.push("upstream"); await ChannelAttemptModel.create({ routingFingerprint: healthKey.fingerprint, usageId: usage._id, channelId: channel._id, upstreamModel, status: "failed", latencyMs: Date.now() - started, error: "upstream network failure", costStatus: "unknown" }); await recordModelFailure(healthKey,{category:"upstream",affectsHealth:true,retryAt:null}).catch(()=>console.error("记录模型健康状态失败")); } finally {if(!streamOwnsHeartbeat)heartbeat?.stop();}
+    } catch (e) {
+      if (received) throw e;
+      if (req.signal.aborted) {
+        if (recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败"));
+        return cancelled();
+      }
+      const timeout = e instanceof Error && e.message.includes("UPSTREAM_CONNECT_TIMEOUT");
+      failures.push(timeout ? "timeout" : "upstream");
+      await ChannelAttemptModel.create({
+        routingFingerprint: healthKey.fingerprint, usageId: usage._id, channelId: channel._id,
+        upstreamModel, status: "failed", latencyMs: Date.now() - started,
+        error: timeout ? "upstream connect timeout" : "upstream network failure", costStatus: "unknown",
+      });
+      await recordModelFailure(healthKey,{category:"upstream",affectsHealth:true,retryAt:null}).catch(()=>console.error("记录模型健康状态失败"));
+    } finally {
+      if (!streamOwnsHeartbeat) heartbeat?.stop();
+    }
   }
   await releaseReservation(usage._id); await UsageModel.updateOne({ _id: usage._id }, { $set: { status: "failed", lastError: "all eligible channels failed" } });
   return upstreamUnavailable(failures,retries.sort((a,b)=>a.getTime()-b.getTime())[0]);
@@ -310,16 +360,22 @@ async function missingUsage(
  *  才判定为死连接。活跃的长输出（如几百行脚本）不会被误杀。 */
 const UPSTREAM_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
-function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongoose").Types.ObjectId, channel: { _id: import("mongoose").Types.ObjectId; inputCostPer1kTokensMicros: number | null; outputCostPer1kTokensMicros: number | null; cacheReadCostPer1kTokensMicros: number | null; cacheWriteCostPer1kTokensMicros: number | null; modelCosts: Record<string, ModelCostOverride> }, upstreamModel: string, publicModel: string, price: { inputPricePer1kMicros: number; outputPricePer1kMicros: number; cacheReadPricePer1kMicros: number; cacheWritePricePer1kMicros: number }, started: number, traceId: string | null | undefined, healthKey: ModelHealthKey, recoveryLease: RecoveryLease | null, heartbeat: ReturnType<typeof startRecoveryHeartbeat> | null) {
+function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongoose").Types.ObjectId, channel: { _id: import("mongoose").Types.ObjectId; inputCostPer1kTokensMicros: number | null; outputCostPer1kTokensMicros: number | null; cacheReadCostPer1kTokensMicros: number | null; cacheWriteCostPer1kTokensMicros: number | null; modelCosts: Record<string, ModelCostOverride> }, upstreamModel: string, publicModel: string, price: { inputPricePer1kMicros: number; outputPricePer1kMicros: number; cacheReadPricePer1kMicros: number; cacheWritePricePer1kMicros: number }, started: number, traceId: string | null | undefined, healthKey: ModelHealthKey, recoveryLease: RecoveryLease | null, heartbeat: ReturnType<typeof startRecoveryHeartbeat> | null, clientSignal: AbortSignal) {
   // 客户端提前断开（Lectern 拿到 stopReason 即收流/网络闪断）不是上游故障：
   // 2026-11-13 实测「Invalid state: Controller is already closed」占"上游流读取
   // 失败"的绝大多数——记 failed + recordModelFailure 会把渠道错误打进冷却。
   let clientClosed = false;
   let upstreamReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const cancelUpstream = () => {
+    clientClosed = true;
+    void upstreamReader?.cancel().catch(() => undefined);
+  };
   const stream = new ReadableStream<Uint8Array>({
-    cancel() { clientClosed = true; upstreamReader?.cancel().catch(() => undefined); },
+    cancel: cancelUpstream,
     async start(controller) {
     const reader = body.getReader(); upstreamReader = reader; const decoder = new TextDecoder(); let raw = ""; let upstreamComplete = false;
+    clientSignal.addEventListener("abort", cancelUpstream, { once: true });
+    if (clientSignal.aborted) cancelUpstream();
     try { for (;;) {
       if (clientClosed) break;
       // idle watchdog：每次 read 最多等 IDLE_TIMEOUT，有新数据即重置。
@@ -329,7 +385,9 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
       let next: ReadableStreamReadResult<Uint8Array>;
       try { next = await Promise.race([reader.read(), idleTimeout]); }
       finally { if (timer) clearTimeout(timer); }
-      if (next.done) break; raw += decoder.decode(next.value, { stream: true }); controller.enqueue(next.value);
+      if (next.done) break;
+      raw += decoder.decode(next.value, { stream: true });
+      if (!clientClosed) controller.enqueue(next.value);
     }
       raw += decoder.decode();
       upstreamComplete = true;
@@ -341,7 +399,7 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
         try { const event = JSON.parse(payload); if (event.usage) value = event.usage; } catch { /* Ignore malformed non-usage events already sent to the client. */ }
       }
       if (!value) {
-        await missingUsage(usageId, healthKey, upstreamModel, started, recoveryLease, "stream omitted usage");
+        await missingUsage(usageId, healthKey, upstreamModel, started, recoveryLease, clientClosed ? "客户端已断开，未收到用量，已释放预留" : "stream omitted usage");
       }
       else {
         const prompt = (value.prompt_tokens as number) ?? 0; const completion = (value.completion_tokens as number) ?? 0;
@@ -382,7 +440,11 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
         else if(recoveryLease) await releaseModelRecovery(healthKey,recoveryLease).catch(()=>console.error("释放模型检测锁失败"));
         try { controller.error(new Error(reason)); } catch { /* controller 已关（客户端断开的竞态）*/ }
       }
-    } finally {heartbeat?.stop();}
+    } finally {
+      clientSignal.removeEventListener("abort", cancelUpstream);
+      if (!upstreamComplete) void reader.cancel().catch(() => undefined);
+      heartbeat?.stop();
+    }
   }});
   return new NextResponse(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });
 }

@@ -1,9 +1,10 @@
-import mongoose, { type ClientSession, type Types } from "mongoose";
+import mongoose, { type Types } from "mongoose";
 
 import { ApiKeyModel } from "@/providers/database/mongodb/models/apikey";
 import { BalanceAccountModel, BalanceLedgerModel } from "@/providers/database/mongodb/models/balance";
 import { BalanceReservationModel } from "@/providers/database/mongodb/models/reservation";
 import { UsageModel } from "@/providers/database/mongodb/models/usage";
+import { cnyMicrosLabel } from "./currency";
 import { currentPeriod } from "./period";
 import { ensureWelcomeCredit } from "./onboarding";
 import { emitUsageRecorded } from "@/providers/telemetry";
@@ -11,7 +12,7 @@ import { emitUsageRecorded } from "@/providers/telemetry";
 const RESERVATION_MS = 10 * 60 * 1000;
 
 export class BillingError extends Error {
-  constructor(readonly code: "INSUFFICIENT_BALANCE" | "TOKEN_SPEND_LIMIT", message: string) {
+  constructor(readonly code: "INSUFFICIENT_BALANCE" | "BALANCE_RESERVED" | "REQUEST_IN_PROGRESS" | "TOKEN_SPEND_LIMIT", message: string) {
     super(message);
   }
 }
@@ -34,16 +35,46 @@ interface ReserveInput {
   userId: string;
   apiKeyId: string | null;
   amountMicros: number;
+  retryKey?: string;
+  showWallet?: boolean;
+  adaptiveOutput?: { tokens: number; pricePer1kMicros: number };
 }
 
-export async function reserveBalance(input: ReserveInput): Promise<void> {
+function duplicateRequest() {
+  return new BillingError("REQUEST_IN_PROGRESS", "上一笔相同请求仍在处理中，本次没有重复预留或扣费。请等待上一笔结束后重试。");
+}
+
+export async function reserveBalance(input: ReserveInput): Promise<number | undefined> {
   await ensureWelcomeCredit(input.userId);
   const dbSession = await mongoose.startSession();
   try {
-    await dbSession.withTransaction(async () => {
+    return await dbSession.withTransaction(async () => {
       const account = await BalanceAccountModel.findOne({ userId: input.userId }).session(dbSession);
-      if (!account || account.balanceMicros - account.reservedMicros < input.amountMicros) {
-        throw new BillingError("INSUFFICIENT_BALANCE", "余额不足，无法覆盖本次调用的最高费用");
+      if (input.retryKey && await BalanceReservationModel.exists({
+        userId: input.userId, retryKey: input.retryKey, status: "held",
+      }).session(dbSession)) throw duplicateRequest();
+
+      const balance = account?.balanceMicros ?? 0;
+      const held = account?.reservedMicros ?? 0;
+      const available = Math.max(0, balance - held);
+      let amountMicros = input.amountMicros;
+      const output = input.adaptiveOutput;
+      let tokens = output?.tokens;
+      // 只调整自动预算。和余额检查同一个事务，冲突重试时重新计算。
+      if (output && output.pricePer1kMicros > 0 && amountMicros > available) {
+        const fixed = amountMicros - chargeMicros(output.tokens, output.pricePer1kMicros);
+        const affordable = Math.floor((available - fixed) * 1000 / output.pricePer1kMicros);
+        tokens = Math.min(output.tokens, Math.max(1024, affordable));
+        amountMicros = fixed + chargeMicros(tokens, output.pricePer1kMicros);
+      }
+      if (!account || available < amountMicros) {
+        const required = cnyMicrosLabel(amountMicros);
+        const detail = `本次需预留 ${required}` + (input.showWallet ? `，当前可用 ${cnyMicrosLabel(available)}` : "");
+        if (balance >= amountMicros && held > 0) {
+          const occupied = input.showWallet ? cnyMicrosLabel(held) : "部分余额";
+          throw new BillingError("BALANCE_RESERVED", `其他请求暂时占用 ${occupied}。${detail}，请等任务结束后重试。`);
+        }
+        throw new BillingError("INSUFFICIENT_BALANCE", `余额不足。${detail}，请缩短上下文、降低输出上限或充值。`);
       }
 
       if (input.apiKeyId) {
@@ -55,24 +86,30 @@ export async function reserveBalance(input: ReserveInput): Promise<void> {
           key.monthlySpendUsedMicros = 0;
           key.monthlySpendReservedMicros = 0;
         }
-        if (key.monthlySpendLimitMicros > 0 && key.monthlySpendUsedMicros + key.monthlySpendReservedMicros + input.amountMicros > key.monthlySpendLimitMicros) {
+        if (key.monthlySpendLimitMicros > 0 && key.monthlySpendUsedMicros + key.monthlySpendReservedMicros + amountMicros > key.monthlySpendLimitMicros) {
           throw new BillingError("TOKEN_SPEND_LIMIT", "此 Token 本月消费上限不足");
         }
-        key.monthlySpendReservedMicros += input.amountMicros;
+        key.monthlySpendReservedMicros += amountMicros;
         await key.save({ session: dbSession });
       }
 
-      account.reservedMicros += input.amountMicros;
+      account.reservedMicros += amountMicros;
       await account.save({ session: dbSession });
       await BalanceReservationModel.create([{
         userId: input.userId,
         apiKeyId: input.apiKeyId,
         usageId: input.usageId,
-        amountMicros: input.amountMicros,
+        amountMicros,
+        retryKey: input.retryKey,
         status: "held",
         expiresAt: new Date(Date.now() + RESERVATION_MS),
       }], { session: dbSession });
+      return tokens;
     });
+  } catch (error) {
+    const duplicate = error as { code?: number; keyPattern?: { retryKey?: number } };
+    if (duplicate?.code === 11000 && duplicate.keyPattern?.retryKey) throw duplicateRequest();
+    throw error;
   } finally {
     await dbSession.endSession();
   }

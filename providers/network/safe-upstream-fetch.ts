@@ -62,7 +62,9 @@ export type SafeUpstreamFetchInit = RequestInit & {
 };
 
 export async function safeUpstreamFetch(input: string | URL, init: SafeUpstreamFetchInit = {}): Promise<Response> {
+  init.signal?.throwIfAborted();
   const { url, address } = await resolvePublicUrl(input);
+  init.signal?.throwIfAborted();
   const body = typeof init.body === "string" || init.body instanceof Uint8Array ? init.body : undefined;
   if (init.body && body === undefined) throw new UnsafeUpstreamUrlError("渠道请求体格式不受支持");
 
@@ -95,7 +97,14 @@ export async function safeUpstreamFetch(input: string | URL, init: SafeUpstreamF
     const connectTimer = setTimeout(() => {
       req.destroy(new Error(`UPSTREAM_CONNECT_TIMEOUT（${init.connectTimeoutMs ?? 30_000}ms 未收到响应头）`));
     }, init.connectTimeoutMs ?? 30_000);
-    if (signal) signal.addEventListener("abort", () => { clearTimeout(connectTimer); req.destroy(new Error("The operation was aborted")); }, { once: true });
+    if (signal) {
+      const abort = () => {
+        clearTimeout(connectTimer);
+        req.destroy(new DOMException("The operation was aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      req.once("close", () => signal.removeEventListener("abort", abort));
+    }
     req.once("error", (e) => { clearTimeout(connectTimer); reject(e); });
     if (body) req.write(body);
     req.end();

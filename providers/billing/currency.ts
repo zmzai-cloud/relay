@@ -2,8 +2,8 @@
  * 账本仍以整数 micros 保存，避免历史余额与结算精度发生迁移风险。
  * 当前产品的计价基准是 1,000,000 micros = ¥8.00。
  */
-export const CNY_FEN_PER_CREDIT_UNIT = 800;
-export const MICROS_PER_CREDIT_UNIT = 1_000_000;
+import { CNY_FEN_PER_CREDIT_UNIT, MICROS_PER_CREDIT_UNIT } from "../../scripts/lib/billing-units.mjs";
+export { CNY_FEN_PER_CREDIT_UNIT, MICROS_PER_CREDIT_UNIT };
 
 export function microsToCnyYuan(value: number): number {
   return (value * CNY_FEN_PER_CREDIT_UNIT) / (MICROS_PER_CREDIT_UNIT * 100);

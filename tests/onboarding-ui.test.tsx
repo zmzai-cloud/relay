@@ -20,7 +20,7 @@ describe("model onboarding",()=>{
   const base={inputPricePer1kMicros:1000,outputPricePer1kMicros:2000,cacheReadPricePer1kMicros:0,cacheWritePricePer1kMicros:0,maxInputTokens:128000,maxOutputTokens:4096,allowedReasoningEfforts:["low"]};
   const prices=[{...base,model:"first"},{...base,model:"second",inputPricePer1kMicros:9000}];
   vi.stubGlobal("fetch",vi.fn(async()=>Response.json({drafts:[]})));render(<OnboardingWizard channels={channels} existingModels={prices}/>);fireEvent.click(screen.getByRole("button",{name:"添加模型"}));fireEvent.change(screen.getByLabelText("手动输入上游模型"),{target:{value:"first"}});fireEvent.click(screen.getByRole("button",{name:"添加"}));
-  expect((screen.getByLabelText("输入售价") as HTMLInputElement).value).toBe("1");fireEvent.change(screen.getByLabelText("对外模型 ID"),{target:{value:"second"}});expect((screen.getByLabelText("输入售价") as HTMLInputElement).value).toBe("9");
+  expect((screen.getByLabelText("输入售价") as HTMLInputElement).value).toBe("8");fireEvent.change(screen.getByLabelText("对外模型 ID"),{target:{value:"second"}});expect((screen.getByLabelText("输入售价") as HTMLInputElement).value).toBe("72");
  });
 
  it("offers a new channel without exposing saved credentials",async()=>{
