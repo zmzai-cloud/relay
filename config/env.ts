@@ -51,6 +51,9 @@ const envSchema = z.object({
   /** 遥测：usage 事件推送到 zmzai-billing /api/v1/ingest。未配置时静默跳过（不阻塞计费主流程）。 */
   BILLING_INGEST_URL: optionalEnvString(),
   BILLING_INGEST_KEY: optionalEnvString(),
+  /** MiniMax 语音（/v1/audio/speech、/v1/audio/transcriptions）：未配置时语音端点返回 503。 */
+  MINIMAX_API_KEY: optionalEnvString(),
+  MINIMAX_API_BASE: optionalEnvString(),
 });
 
 export type ServerEnv = z.infer<typeof envSchema>;
