@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
       { source: "/v1/chat/completions", destination: "/api/v1/chat/completions" },
       { source: "/v1/models", destination: "/api/v1/models" },
       { source: "/v1/responses", destination: "/api/responses" },
+      { source: "/v1/audio/speech", destination: "/api/v1/audio/speech" },
+      { source: "/v1/audio/transcriptions", destination: "/api/v1/audio/transcriptions" },
     ];
   },
   webpack: (config) => {
