@@ -161,6 +161,10 @@ async function completeChat(req: NextRequest, trace: ChatTrace, clientId: string
     const issue = parsed.error.issues[0];
     return error("INVALID_BODY", 400, `请求体格式不正确：${issue ? issue.path.join(".") + " " + issue.message : "未知字段"}`);
   }
+  // 不能让响应中的 UUID 和实际幂等键指向不同请求。
+  if (clientId && parsed.data.requestId !== undefined && parsed.data.requestId !== clientId) {
+    return error("REQUEST_ID_MISMATCH", 400, "请求头与请求体的 requestId 不一致");
+  }
   // 老客户端的任意字符串仍是幂等键，但非 UUID 不能进入响应头或诊断日志。
   const requestId = parsed.data.requestId ?? trace.requestId;
   if (!clientId && requestUuid.test(requestId)) trace.requestId = requestId;

@@ -54,14 +54,41 @@ it("keeps the legacy body idempotency key separate from the public UUID", async 
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const body = { requestId: "private-legacy-key", stream: false };
   upstream.mockImplementationOnce(() => Response.json({ usage: { prompt_tokens: 1, completion_tokens: 1 } }));
-  const result = await POST(identified(body));
+  const result = await POST(request(body));
   expect(result.status).toBe(200);
-  expect(result.headers.get("x-request-id")).toBe(clientId);
+  expect(result.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   expect(await UsageModel.findOne()).toMatchObject({ requestId: body.requestId });
   expect(JSON.parse(upstream.mock.calls[0][1].body)).not.toHaveProperty("requestId");
-  const duplicate = await POST(identified(body, crypto.randomUUID()));
+  const duplicate = await POST(request(body));
   expect(duplicate.status).toBe(409);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  expect(await BalanceLedgerModel.countDocuments()).toBe(1);
   expect(JSON.stringify(log.mock.calls)).not.toContain(body.requestId);
+});
+it("rejects mismatched body keys before routing or billing without disclosing them", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const requestId of [crypto.randomUUID(), "private-legacy-key"]) {
+    const result = await POST(identified({ requestId }));
+    expect(result.status).toBe(400);
+    expect(result.headers.get("x-request-id")).toBe(clientId);
+    expect(await result.text()).not.toContain(requestId);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await UsageModel.countDocuments()).toBe(0);
+  expect(await BalanceLedgerModel.countDocuments()).toBe(0);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("private-legacy-key");
+});
+it("uses the same UUID in body and header as a single idempotency key", async () => {
+  const body = { requestId: clientId, stream: false };
+  upstream.mockImplementationOnce(() => Response.json({ usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+  const first = await POST(identified(body));
+  expect(first.status).toBe(200);
+  expect(first.headers.get("x-request-id")).toBe(clientId);
+  expect(await UsageModel.findOne()).toMatchObject({ requestId: clientId });
+  const duplicate = await POST(identified(body));
+  expect(duplicate.status).toBe(409);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  expect(await BalanceLedgerModel.countDocuments()).toBe(1);
 });
 it("ignores malformed IDs even on early validation errors and sanitizes unexpected exceptions", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
