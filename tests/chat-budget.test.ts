@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { NextRequest } from "next/server";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/v1/chat/completions/route";
 import { BalanceAccountModel, BalanceLedgerModel } from "@/providers/database/mongodb/models/balance";
 import { BalanceReservationModel } from "@/providers/database/mongodb/models/reservation";
@@ -28,9 +28,69 @@ const request=(extra:Record<string,unknown>={},signal?:AbortSignal)=>new NextReq
   method:"POST",signal,body:JSON.stringify({model:"astra",stream:true,messages:[{role:"user",content:"hi"}],...extra}),
 });
 const ok=()=>new Response('data: {"usage":{"prompt_tokens":8,"completion_tokens":100}}\n\ndata: [DONE]\n\n');
+const clientId = "b468d194-161f-4ad7-b260-947ca86d502a";
+function identified(extra: Record<string, unknown> = {}, id = clientId) {
+  const req = request(extra);
+  req.headers.set("X-Request-Id", id);
+  return req;
+}
+afterEach(() => { vi.restoreAllMocks(); });
 beforeEach(async()=>{
   upstream.mockReset().mockImplementation(ok);
   await BalanceAccountModel.create({userId,balanceMicros:60_000_000,reservedMicros:0,welcomeGrantedAt:new Date()});
+});
+it("correlates SSE, stored usage and duplicate rejection without a second charge", async () => {
+  const first = await POST(identified());
+  expect(first.headers.get("x-request-id")).toBe(clientId);
+  expect(await first.text()).toContain("[DONE]");
+  expect(await UsageModel.findOne()).toMatchObject({ requestId: clientId });
+  const duplicate = await POST(identified());
+  expect(duplicate.status).toBe(409);
+  expect(duplicate.headers.get("x-request-id")).toBe(clientId);
+  expect(await BalanceLedgerModel.countDocuments()).toBe(1);
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+it("keeps the legacy body idempotency key separate from the public UUID", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const body = { requestId: "private-legacy-key", stream: false };
+  upstream.mockImplementationOnce(() => Response.json({ usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+  const result = await POST(identified(body));
+  expect(result.status).toBe(200);
+  expect(result.headers.get("x-request-id")).toBe(clientId);
+  expect(await UsageModel.findOne()).toMatchObject({ requestId: body.requestId });
+  expect(JSON.parse(upstream.mock.calls[0][1].body)).not.toHaveProperty("requestId");
+  const duplicate = await POST(identified(body, crypto.randomUUID()));
+  expect(duplicate.status).toBe(409);
+  expect(JSON.stringify(log.mock.calls)).not.toContain(body.requestId);
+});
+it("ignores malformed IDs even on early validation errors and sanitizes unexpected exceptions", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const bad = await POST(identified({ messages: [] }, "private-header"));
+  expect(bad.status).toBe(400);
+  expect(bad.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  vi.spyOn(await import("@/providers/auth/session"), "getCurrentUser").mockRejectedValueOnce(new Error("private-auth"));
+  const result = await POST(identified());
+  expect(result.status).toBe(500);
+  expect(result.headers.get("x-request-id")).toBe(clientId);
+  expect(JSON.stringify(log.mock.calls) + await result.text()).not.toContain("private-");
+});
+it("logs the reservation failure even after usage cleanup without wallet or prompt details", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await BalanceAccountModel.updateOne({ userId }, { balanceMicros: 0 });
+  const result = await POST(identified({ messages: [{ role: "user", content: "private-prompt" }] }));
+  expect(result.status).toBe(402);
+  expect(result.headers.get("x-request-id")).toBe(clientId);
+  expect(await UsageModel.countDocuments()).toBe(0);
+  expect(log).toHaveBeenCalledWith("[chat-failure]", { requestId: clientId, stage: "reserve", code: "INSUFFICIENT_BALANCE", status: 402 });
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-prompt|¥/);
+});
+it("sanitizes stream read failures in logs, usage and the response", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  upstream.mockImplementationOnce(() => new Response(new ReadableStream({ start(c) { c.error(new Error("private-upstream")); } })));
+  const result = await POST(identified());
+  await expect(result.text()).rejects.toThrow("上游流读取失败");
+  expect(log).toHaveBeenCalledWith("[chat-failure]", expect.objectContaining({ requestId: clientId, stage: "stream", code: "STREAM_READ_FAILED" }));
+  expect(JSON.stringify(log.mock.calls) + (await UsageModel.findOne())?.lastError).not.toContain("private-upstream");
 });
 it("uses the same smaller output budget for the hold and upstream, and bills real usage",async()=>{
   const r=await POST(request({max_completion_tokens:128000}));
