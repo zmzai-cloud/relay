@@ -357,8 +357,23 @@ async function missingUsage(
 }
 
 /** 流式 idle 超时：只要在此时长内收到过新数据就重置计时；连续无新数据
- *  才判定为死连接。活跃的长输出（如几百行脚本）不会被误杀。 */
-const UPSTREAM_STREAM_IDLE_TIMEOUT_MS = 120_000;
+ *  才判定为死连接。活跃的长输出（如几百行脚本）不会被误杀。
+ *  运行时读 env（RELAY_STREAM_IDLE_TIMEOUT_MS）以便测试注入。 */
+function streamIdleTimeoutMs(): number {
+  const value = Number(process.env.RELAY_STREAM_IDLE_TIMEOUT_MS);
+  return value > 0 ? value : 120_000;
+}
+/** SSE 心跳间隔：上游长时间无输出（glm-5.4 大上下文思考期 TTFT 常超 75s）时，
+ *  每隔该时长向客户端转发一条 SSE 注释行（`: keepalive`）——任何合规 SSE
+ *  解析器（含 OpenAI SDK，DSH/pi-ai 底层）都会忽略注释，但字节能重置客户端
+ *  的空闲看门狗，避免 75s 静默被客户端误杀（2026-12-19 glm-5.4 17% 请求
+ *  在 ~78s 被客户端断开，全部是此模式）。心跳不重置上游 idle 判定。
+ *  运行时读 env（RELAY_SSE_HEARTBEAT_MS）以便测试注入。 */
+function sseHeartbeatIntervalMs(): number {
+  const value = Number(process.env.RELAY_SSE_HEARTBEAT_MS);
+  return value > 0 ? value : 25_000;
+}
+const SSE_HEARTBEAT_CHUNK = new TextEncoder().encode(": keepalive\n\n");
 
 function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongoose").Types.ObjectId, channel: { _id: import("mongoose").Types.ObjectId; inputCostPer1kTokensMicros: number | null; outputCostPer1kTokensMicros: number | null; cacheReadCostPer1kTokensMicros: number | null; cacheWriteCostPer1kTokensMicros: number | null; modelCosts: Record<string, ModelCostOverride> }, upstreamModel: string, publicModel: string, price: { inputPricePer1kMicros: number; outputPricePer1kMicros: number; cacheReadPricePer1kMicros: number; cacheWritePricePer1kMicros: number }, started: number, traceId: string | null | undefined, healthKey: ModelHealthKey, recoveryLease: RecoveryLease | null, heartbeat: ReturnType<typeof startRecoveryHeartbeat> | null, clientSignal: AbortSignal) {
   // 客户端提前断开（Lectern 拿到 stopReason 即收流/网络闪断）不是上游故障：
@@ -376,16 +391,26 @@ function streamResponse(body: ReadableStream<Uint8Array>, usageId: import("mongo
     const reader = body.getReader(); upstreamReader = reader; const decoder = new TextDecoder(); let raw = ""; let upstreamComplete = false;
     clientSignal.addEventListener("abort", cancelUpstream, { once: true });
     if (clientSignal.aborted) cancelUpstream();
-    try { for (;;) {
+    try { let pendingRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null; let lastUpstreamDataAt = Date.now(); for (;;) {
       if (clientClosed) break;
-      // idle watchdog：每次 read 最多等 IDLE_TIMEOUT，有新数据即重置。
-      // 用 setTimeout + reject，read 成功后 clearTimeout 干净清理。
+      // 心跳 + idle watchdog：读与心跳竞速（读挂起期间复用同一个 pendingRead，
+      // 不重复调用 reader.read()）。心跳胜出时向客户端转发 SSE 注释行并检查
+      // 上游硬 idle；读胜出时按原逻辑转发。上游真实数据才重置 lastUpstreamDataAt。
+      pendingRead ??= reader.read();
       let timer: NodeJS.Timeout | undefined;
-      const idleTimeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("UPSTREAM_STREAM_IDLE_TIMEOUT")), UPSTREAM_STREAM_IDLE_TIMEOUT_MS); });
-      let next: ReadableStreamReadResult<Uint8Array>;
-      try { next = await Promise.race([reader.read(), idleTimeout]); }
+      const heartbeatTick = new Promise<"heartbeat">((resolve) => { timer = setTimeout(() => resolve("heartbeat"), sseHeartbeatIntervalMs()); });
+      let next: ReadableStreamReadResult<Uint8Array> | "heartbeat";
+      try { next = await Promise.race([pendingRead, heartbeatTick]); }
       finally { if (timer) clearTimeout(timer); }
+      if (next === "heartbeat") {
+        // 距上游真实数据超过硬 idle 才判死连接（心跳不重置该判定）
+        if (Date.now() - lastUpstreamDataAt > streamIdleTimeoutMs()) throw new Error("UPSTREAM_STREAM_IDLE_TIMEOUT");
+        if (!clientClosed) { try { controller.enqueue(SSE_HEARTBEAT_CHUNK); } catch { /* controller 已关的竞态 */ } }
+        continue;
+      }
+      pendingRead = null;
       if (next.done) break;
+      lastUpstreamDataAt = Date.now();
       raw += decoder.decode(next.value, { stream: true });
       if (!clientClosed) controller.enqueue(next.value);
     }

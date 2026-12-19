@@ -102,3 +102,47 @@ describe("渠道级推理档位映射", () => {
     expect(state.bodies[0]).toMatchObject({ model: "up", reasoning_effort: "low" });
   });
 });
+describe("流式 SSE 心跳：上游静默期保持客户端连接", () => {
+  it("上游慢首字节期间转发 SSE 注释心跳，请求正常完成并计费", async () => {
+    vi.stubEnv("RELAY_SSE_HEARTBEAT_MS", "40");
+    vi.stubEnv("RELAY_STREAM_IDLE_TIMEOUT_MS", "500");
+    try {
+      // 上游 160ms 后才出首字节（跨多个心跳周期、小于硬 idle），模拟 glm-5.4 大上下文思考期
+      const encoder = new TextEncoder();
+      const slowUpstream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          await new Promise(resolve => setTimeout(resolve, 160));
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        },
+      });
+      // 替换 safeUpstreamFetch mock：流式请求返回慢上游流
+      vi.spyOn(await import("@/providers/network/safe-upstream-fetch"), "safeUpstreamFetch").mockImplementation(async () => new Response(slowUpstream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      const response = await POST(new NextRequest("http://localhost/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages: [{ role: "user", content: "hi" }] }) }));
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      // 心跳注释行存在（客户端空闲计时器因此不触发）
+      expect((text.match(/: keepalive/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      // 真实数据与终止帧不受影响
+      expect(text).toContain('"content":"OK"');
+      expect(text).toContain("[DONE]");
+      // 正常结算（usage 已解析）
+      expect(state.settlements.length).toBe(1);
+    } finally { vi.unstubAllEnvs(); vi.restoreAllMocks(); }
+  });
+
+  it("上游真死流（超过硬 idle 无数据）仍被判死并走失败路径", async () => {
+    vi.stubEnv("RELAY_SSE_HEARTBEAT_MS", "30");
+    vi.stubEnv("RELAY_STREAM_IDLE_TIMEOUT_MS", "120");
+    try {
+      vi.spyOn(await import("@/providers/network/safe-upstream-fetch"), "safeUpstreamFetch").mockImplementation(async () => new Response(new ReadableStream<Uint8Array>({ start() { /* 永不出数据：每次调用新流 */ } }), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      const response = await POST(new NextRequest("http://localhost/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages: [{ role: "user", content: "hi" }] }) }));
+      // 死流：响应流以 idle 错误终止（text() 拒绝属预期）
+      await response.text().catch(() => null);
+      // 两个渠道都死流 → 全部失败，记录失败样本且不结算
+      expect(state.settlements.length).toBe(0);
+      expect(state.attempts.filter(a => a.status === "failed").length).toBeGreaterThanOrEqual(1);
+    } finally { vi.unstubAllEnvs(); vi.restoreAllMocks(); }
+  });
+});
