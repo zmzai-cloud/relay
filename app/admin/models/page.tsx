@@ -1,123 +1,108 @@
 import { redirect } from "next/navigation";
-import { Badge } from "@zmzai/theme";
 import { LedgerHead } from "@/components/ledger-ui";
 import { RelayShell } from "@/components/relay-shell";
+import { loginUrl } from "@/config/site-origin";
 import { getCurrentUser } from "@/providers/auth/session";
+import { probeFingerprint } from "@/providers/catalog/model-probe";
 import { connectMongo } from "@/providers/database/mongodb/connection";
 import { ChannelModel } from "@/providers/database/mongodb/models/channel";
-import { ModelPriceModel } from "@/providers/database/mongodb/models/model-price";
-import { cnyMicrosLabel } from "@/providers/billing/currency";
-import { ModelsPanel } from "./models-panel";
-import { ProbeButton } from "./probe-button";
-import { OnboardingWizard } from "./onboarding-wizard";
 import { ModelHealthModel } from "@/providers/database/mongodb/models/model-health";
-import { ModelHealthStatus } from "./model-health-status";
+import { ModelPriceModel } from "@/providers/database/mongodb/models/model-price";
 import { ModelProbeModel } from "@/providers/database/mongodb/models/model-probe";
-import { probeFingerprint } from "@/providers/catalog/model-probe";
-import { loginUrl } from "@/config/site-origin";
+import { ModelsPanel, type ModelRoute } from "./models-panel";
+import { ModelHealthStatus } from "./model-health-status";
+import { OnboardingWizard } from "./onboarding-wizard";
 
-const money = (value: number) => cnyMicrosLabel(value * 1000); // 价目表按元/1M 展示
 export const dynamic = "force-dynamic";
+
 export default async function ModelsPage() {
   const user = await getCurrentUser();
   if (!user) redirect(loginUrl("/admin/models"));
   if (user.role !== "admin") redirect("/dashboard");
+
   await connectMongo();
-  const [models, channels, probes, health] = await Promise.all([ModelPriceModel.find().sort({ model: 1 }).lean(), ChannelModel.find().select("+apiKey").sort({ priority: 1 }).lean(), ModelProbeModel.find().select("+fingerprint").lean(), ModelHealthModel.find().select("+fingerprint").lean()]);
-  const healthMap = new Map(health.map(h => [`${h.channelId}:${h.publicModel}`,h]));
-  const probeMap = new Map(probes.map(p => [`${p.channelId}:${p.publicModel}`,p]));
-  const priceMap = new Map(models.map((m) => [m.model, m]));
-  const rows = channels.flatMap((channel) =>
-    channel.models
-      .filter((mapping) => priceMap.has(mapping.public))
-      .map((mapping) => ({ channel, mapping, model: priceMap.get(mapping.public)! })),
-  );
+  const [models, channels, probes, health] = await Promise.all([
+    ModelPriceModel.find().sort({ model: 1 }).lean(),
+    ChannelModel.find().select("+apiKey").sort({ priority: 1, name: 1 }).lean(),
+    ModelProbeModel.find().select("+fingerprint").lean(),
+    ModelHealthModel.find().select("+fingerprint").lean(),
+  ]);
+
+  const healthByRoute = new Map(health.map((entry) => [`${entry.channelId}:${entry.publicModel}`, entry]));
+  const probeByRoute = new Map(probes.map((entry) => [`${entry.channelId}:${entry.publicModel}`, entry]));
+  const routesByModel = new Map(models.map((model) => [model.model, [] as ModelRoute[]]));
+  for (const channel of channels) {
+    for (const mapping of channel.models) {
+      const routes = routesByModel.get(mapping.public);
+      if (!routes) continue;
+      const channelId = String(channel._id);
+      const routeId = `${channelId}:${mapping.public}`;
+      const fingerprint = probeFingerprint({
+        baseUrl: channel.baseUrl,
+        apiKey: channel.apiKey,
+        publicModel: mapping.public,
+        upstreamModel: mapping.upstream,
+      });
+      const currentHealth = healthByRoute.get(routeId);
+      const probe = probeByRoute.get(routeId);
+      const cost = channel.modelCosts?.[mapping.public] ?? channel;
+      routes.push({
+        channelId,
+        name: channel.name,
+        enabled: channel.enabled,
+        priority: channel.priority,
+        upstream: mapping.upstream,
+        executeMultiplier: channel.executeMultiplier ?? 1,
+        cost: cost.inputCostPer1kTokensMicros == null || cost.outputCostPer1kTokensMicros == null ? null : {
+          input: cost.inputCostPer1kTokensMicros,
+          output: cost.outputCostPer1kTokensMicros,
+          cacheRead: cost.cacheReadCostPer1kTokensMicros,
+          cacheWrite: cost.cacheWriteCostPer1kTokensMicros,
+        },
+        health: <ModelHealthStatus health={currentHealth?.fingerprint === fingerprint ? currentHealth : null} />,
+        probe: probe ? {
+          ok: probe.ok,
+          category: probe.category,
+          testedAt: probe.testedAt.toISOString(),
+          stale: probe.fingerprint !== fingerprint,
+        } : null,
+      });
+    }
+  }
+
+  const prices = models.map((model) => ({
+    model: model.model,
+    multiplier: model.multiplier ?? 1,
+    inputPricePer1kMicros: model.inputPricePer1kMicros,
+    outputPricePer1kMicros: model.outputPricePer1kMicros,
+    cacheReadPricePer1kMicros: model.cacheReadPricePer1kMicros,
+    cacheWritePricePer1kMicros: model.cacheWritePricePer1kMicros,
+    maxInputTokens: model.maxInputTokens,
+    maxOutputTokens: model.maxOutputTokens,
+    allowedReasoningEfforts: model.allowedReasoningEfforts,
+    inputModalities: model.inputModalities ?? ["text"],
+    featured: model.featured,
+    featuredDescription: model.featuredDescription,
+    enabled: model.enabled,
+    publicVisible: model.publicVisible !== false,
+    routes: routesByModel.get(model.model) ?? [],
+  }));
+
   return (
     <RelayShell role="admin" userName={user.name}>
-      <LedgerHead eyebrow="管理后台" title="模型与价格" description="价格与推理强度在这里管理；上游映射在「渠道与路由」维护。" />
-
-      <OnboardingWizard channels={channels.map(c => ({id:String(c._id),name:c.name,executeMultiplier:c.executeMultiplier??1}))} existingModels={models.map(m=>({model:m.model,inputPricePer1kMicros:m.inputPricePer1kMicros,outputPricePer1kMicros:m.outputPricePer1kMicros,cacheReadPricePer1kMicros:m.cacheReadPricePer1kMicros,cacheWritePricePer1kMicros:m.cacheWritePricePer1kMicros,maxInputTokens:m.maxInputTokens,maxOutputTokens:m.maxOutputTokens,allowedReasoningEfforts:m.allowedReasoningEfforts}))} />
-      <details className="ws-disclosure mt-6"><summary>查看渠道和成本</summary>
-      <div className="mt-3 overflow-x-auto rounded-lg border border-line">
-        <table className="w-full min-w-[32rem] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
-              <th className="px-4 py-2.5 font-normal">渠道</th>
-              <th className="px-4 py-2.5 font-normal">状态</th>
-              <th className="px-4 py-2.5 font-normal">优先级</th>
-              <th className="px-4 py-2.5 font-normal">成本</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {channels.map((channel) => {
-              const costReady = channel.inputCostPer1kTokensMicros !== null && channel.outputCostPer1kTokensMicros !== null;
-              return (
-                <tr key={String(channel._id)}>
-                  <td className="px-4 py-3 font-medium">{channel.name}</td>
-                  <td className="px-4 py-3"><Badge variant={channel.enabled ? "success" : "outline"} size="sm">{channel.enabled ? "启用" : "停用"}</Badge></td>
-                  <td className="px-4 py-3 font-mono text-xs text-muted">P{channel.priority}</td>
-                  <td className="px-4 py-3"><Badge variant={costReady ? "success" : "warning"} size="sm">{costReady ? "已配置" : "待配置"}</Badge></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      </details>
-      <h2 className="mt-6 text-lg font-semibold">模型管理</h2>
-      <p className="mt-2 text-sm text-ink-2">注册新模型、调整价格与 max_tokens 上限、启停模型。新增后即可在「渠道与路由」中为其配置上游映射。</p>
-      <div className="mt-3">
-        <ModelsPanel initialPrices={models.map((m) => ({
-          model: m.model,
-          multiplier: m.multiplier ?? 1,
-          inputPricePer1kMicros: m.inputPricePer1kMicros,
-          outputPricePer1kMicros: m.outputPricePer1kMicros,
-          cacheReadPricePer1kMicros: m.cacheReadPricePer1kMicros,
-          cacheWritePricePer1kMicros: m.cacheWritePricePer1kMicros,
-          maxInputTokens: m.maxInputTokens,
-          maxOutputTokens: m.maxOutputTokens,
-          allowedReasoningEfforts: m.allowedReasoningEfforts,
-          inputModalities: m.inputModalities ?? ["text"],
-          featured: m.featured,
-          featuredDescription: m.featuredDescription,
-          enabled: m.enabled,
-          publicVisible: m.publicVisible !== false,
-        }))} />
-      </div>
-
-      <h2 className="mt-10 text-lg font-semibold">模型价目</h2>
-      <p className="mt-2 text-sm text-muted">测试会向上游发送一次简短请求，可能产生少量费用。</p>
-      <div className="mt-3 overflow-x-auto rounded-lg border border-line">
-        <table className="w-full min-w-[48rem] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
-              <th className="px-4 py-2.5 font-normal">模型</th>
-              <th className="px-4 py-2.5 font-normal">渠道</th>
-              <th className="px-4 py-2.5 font-normal">状态</th>
-              <th className="px-4 py-2.5 font-normal">路由状态</th>
-              <th className="px-4 py-2.5 font-normal">手动测试</th>
-              <th className="px-4 py-2.5 font-normal">推理强度</th>
-              <th className="px-4 py-2.5 text-right font-normal">输入 / 1M</th>
-              <th className="px-4 py-2.5 text-right font-normal">输出 / 1M</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {rows.map(({ channel, mapping, model }) => (
-              <tr key={`${channel.name}-${mapping.public}`}>
-                <td className="px-4 py-3 font-mono text-xs">{mapping.public}</td>
-                <td className="px-4 py-3 font-mono text-xs text-muted">{channel.name}</td>
-                <td className="px-4 py-3"><Badge variant={model.enabled ? "success" : "outline"} size="sm">{model.enabled ? "已开放" : "已停用"}</Badge></td>
-                <td className="px-4 py-3">{(() => {const h=healthMap.get(`${channel._id}:${mapping.public}`);const fingerprint=probeFingerprint({baseUrl:channel.baseUrl,apiKey:channel.apiKey,publicModel:mapping.public,upstreamModel:mapping.upstream});return <ModelHealthStatus health={h?.fingerprint===fingerprint?h:null}/>})()}</td>
-                <td className="px-4 py-3"><ProbeButton channelId={String(channel._id)} model={mapping.public} initial={(() => { const p = probeMap.get(`${channel._id}:${mapping.public}`); return p ? {ok:p.ok,category:p.category,testedAt:p.testedAt.toISOString(),stale:p.fingerprint !== probeFingerprint({baseUrl:channel.baseUrl,apiKey:channel.apiKey,publicModel:mapping.public,upstreamModel:mapping.upstream})} : null; })()} /></td>
-                <td className="px-4 py-3 font-mono text-xs text-muted">{model.allowedReasoningEfforts.join(" · ")}</td>
-                <td className="px-4 py-3 text-right font-mono text-xs">{money(model.inputPricePer1kMicros)}</td>
-                <td className="px-4 py-3 text-right font-mono text-xs">{money(model.outputPricePer1kMicros)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <LedgerHead
+        eyebrow="管理后台"
+        title="模型与价格"
+        actions={
+          <OnboardingWizard
+            channels={channels.map((channel) => ({ id: String(channel._id), name: channel.name, executeMultiplier: channel.executeMultiplier ?? 1 }))}
+            existingModels={prices.map(({ model, inputPricePer1kMicros, outputPricePer1kMicros, cacheReadPricePer1kMicros, cacheWritePricePer1kMicros, maxInputTokens, maxOutputTokens, allowedReasoningEfforts }) => ({
+              model, inputPricePer1kMicros, outputPricePer1kMicros, cacheReadPricePer1kMicros, cacheWritePricePer1kMicros, maxInputTokens, maxOutputTokens, allowedReasoningEfforts,
+            }))}
+          />
+        }
+      />
+      <ModelsPanel prices={prices} />
     </RelayShell>
   );
 }
