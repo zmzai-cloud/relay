@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { Icon } from "@zmzai/theme";
+import type { Locale } from "@/lib/i18n";
 // client 组件禁止从 public-models 引用（会带进 Mongoose），用 client-safe 模块
 import type { PublicChannel } from "@/providers/catalog/public-model-types";
 import { moneyMicros } from "@/providers/catalog/public-model-types";
@@ -33,7 +34,8 @@ const sortValue = (row: FlatModel, key: SortKey): number => {
  * 首页、/models 共用，保证全站只有一种模型展示语言。
  * client 组件：模型名即时搜索 + 表头点击排序（升↔降切换）。
  */
-export function ModelTable({ channels }: { channels: PublicChannel[] }) {
+export function ModelTable({ channels, locale = "zh" }: { channels: PublicChannel[]; locale?: Locale }) {
+  const en = locale === "en";
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortState>(null);
 
@@ -73,6 +75,11 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
   const thSort = (key: SortKey) => {
     const active = sort?.key === key;
     const ariaSort = !active ? undefined : sort?.dir === "asc" ? "ascending" : "descending";
+    const label = key === "context"
+      ? (en ? "Context" : "上下文")
+      : key === "input"
+        ? (en ? "Input / 1K" : "输入 / 1K")
+        : (en ? "Output / 1K" : "输出 / 1K");
     return (
       <th className="px-4 py-2.5 text-right font-normal" aria-sort={ariaSort}>
         <button
@@ -80,7 +87,7 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
           onClick={() => toggleSort(key)}
           className={`inline-flex items-center gap-1 transition-colors hover:text-accent ${active ? "text-accent" : ""}`}
         >
-          {key === "context" ? "上下文" : key === "input" ? "输入 / 1K" : "输出 / 1K"}
+          {label}
           <Icon name={active && sort?.dir === "asc" ? "arrow-up" : "arrow-down"} size={11} className={active ? "" : "opacity-30"} />
         </button>
       </th>
@@ -94,23 +101,27 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索模型或渠道…"
+          placeholder={en ? "Search models or channels…" : "搜索模型或渠道…"}
           className="w-full bg-transparent font-mono text-sm outline-none placeholder:text-ink-3"
         />
         <span className="font-mono text-[11px] text-ink-3">{visible.length}</span>
       </div>
-      <p className="text-xs text-ink-2">「可路由」表示当前没有阻断记录，不保证上游实时可用。价格按实际使用的渠道计算。</p>
+      <p className="text-xs text-ink-2">
+        {en
+          ? '"Routable" means no active block record; live upstream availability is not guaranteed. Billing uses the actual routed channel (prices in CNY).'
+          : "「可路由」表示当前没有阻断记录，不保证上游实时可用。价格按实际使用的渠道计算。"}
+      </p>
       <div className="overflow-x-auto rounded-lg border border-line bg-bg">
         <table className="ws-catalog w-full min-w-[44rem] border-collapse text-sm">
           <thead>
             <tr className="border-b border-rule text-left font-mono text-xs text-ink-2">
-              <th className="px-4 py-2.5 font-normal">模型</th>
-              <th className="px-4 py-2.5 font-normal">渠道</th>
-              <th className="px-4 py-2.5 font-normal">当前状态</th>
+              <th className="px-4 py-2.5 font-normal">{en ? "Model" : "模型"}</th>
+              <th className="px-4 py-2.5 font-normal">{en ? "Channel" : "渠道"}</th>
+              <th className="px-4 py-2.5 font-normal">{en ? "Status" : "当前状态"}</th>
               {thSort("context")}
               {thSort("input")}
               {thSort("output")}
-              <th className="px-4 py-2.5 text-right font-normal tabular-nums">缓存读 / 1K</th>
+              <th className="px-4 py-2.5 text-right font-normal tabular-nums">{en ? "Cache Read / 1K" : "缓存读 / 1K"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -123,10 +134,10 @@ export function ModelTable({ channels }: { channels: PublicChannel[] }) {
                   </Link>
                 </td>
                 <td className="px-4 py-3 font-mono text-xs text-ink-2">{row.channel}</td>
-                <td className="px-4 py-3 text-xs text-ink-2">{row.available ? "可路由" : "暂不可用"}</td>
-                <td data-label="上下文" className="px-4 py-3 text-right font-mono text-xs tabular-nums text-muted">{row.maxInputTokens.toLocaleString()}</td>
-                <td data-label="输入 / 1K" className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.inputPricePer1kMicros)}</td>
-                <td data-label="输出 / 1K" className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.outputPricePer1kMicros)}</td>
+                <td className="px-4 py-3 text-xs text-ink-2">{row.available ? (en ? "Routable" : "可路由") : (en ? "Unavailable" : "暂不可用")}</td>
+                <td data-label={en ? "Context" : "上下文"} className="px-4 py-3 text-right font-mono text-xs tabular-nums text-muted">{row.maxInputTokens.toLocaleString()}</td>
+                <td data-label={en ? "Input / 1K" : "输入 / 1K"} className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.inputPricePer1kMicros)}</td>
+                <td data-label={en ? "Output / 1K" : "输出 / 1K"} className="px-4 py-3 text-right font-mono text-xs tabular-nums">{moneyMicros(row.outputPricePer1kMicros)}</td>
                 <td className="px-4 py-3 text-right font-mono text-xs text-muted">
                   {row.cacheReadPricePer1kMicros > 0 ? moneyMicros(row.cacheReadPricePer1kMicros) : "—"}
                 </td>

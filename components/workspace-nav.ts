@@ -1,4 +1,5 @@
 import type { IconName } from "@zmzai/theme";
+import type { Locale } from "@/lib/i18n";
 
 type Group = { label: string; icon: IconName; items: { label: string; href: string; keywords?: string }[] };
 export const workspaceGroups: Record<"personal" | "admin", Group[]> = {
@@ -32,6 +33,24 @@ export const workspaceGroups: Record<"personal" | "admin", Group[]> = {
     ] },
   ],
 };
+
+const personalGroupsEn: Group[] = [
+  { label: "Overview", icon: "home", items: [{ label: "Overview", href: "/dashboard", keywords: "overview home" }] },
+  { label: "Models", icon: "grid", items: [{ label: "Model Catalog", href: "/models", keywords: "models pricing catalog" }] },
+  { label: "API Keys", icon: "key", items: [{ label: "API Keys", href: "/dashboard/keys", keywords: "keys token" }] },
+  { label: "Usage & Credits", icon: "wallet", items: [
+    { label: "Usage", href: "/dashboard/activity", keywords: "usage calls logs" },
+    { label: "Ledger", href: "/dashboard/ledger", keywords: "billing ledger history" },
+    { label: "Credits", href: "/dashboard/billing", keywords: "billing topup credits" },
+  ] },
+];
+
+export function getWorkspaceGroups(locale: Locale = "zh"): Record<"personal" | "admin", Group[]> {
+  if (locale === "en") {
+    return { personal: personalGroupsEn, admin: workspaceGroups.admin };
+  }
+  return workspaceGroups;
+}
 
 export function activeGroup(groups: Group[], pathname: string) {
   return groups.find(group => group.items.some(item =>

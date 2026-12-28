@@ -74,7 +74,10 @@ export async function reserveBalance(input: ReserveInput): Promise<number | unde
           const occupied = input.showWallet ? cnyMicrosLabel(held) : "部分余额";
           throw new BillingError("BALANCE_RESERVED", `其他请求暂时占用 ${occupied}。${detail}，请等任务结束后重试。`);
         }
-        throw new BillingError("INSUFFICIENT_BALANCE", `余额不足。${detail}，请缩短上下文、降低输出上限或充值。`);
+        throw new BillingError(
+          "INSUFFICIENT_BALANCE",
+          `余额不足。${detail}。可缩短上下文、降低输出上限，或在应用设置中切换本地 Ollama / 自带 API Key（BYOK）；如需申请 ¥5–¥20 体验额度请邮件联系 mifindxuan@gmail.com。 / Insufficient balance (${required}). Switch to local Ollama / your own API key (BYOK), or email mifindxuan@gmail.com for ¥5–¥20 trial credits.`,
+        );
       }
 
       if (input.apiKeyId) {

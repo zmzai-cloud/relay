@@ -2,12 +2,14 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 
 import { getServerEnv } from "@/config/env";
+import { getLocale } from "@/lib/i18n";
 import { getCurrentUser } from "@/providers/auth/session";
 import { loginUrl } from "@/config/site-origin";
+import { LangToggle } from "@/components/lang-toggle";
 import { LoginForm } from "./login-form";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Relay · 登录" };
+export const metadata = { title: "Relay · Sign in" };
 
 /**
  * 登录页（开源化批次 2）：
@@ -30,14 +32,21 @@ export default async function LoginPage({ searchParams }: {
     : undefined;
   const user = await getCurrentUser();
   if (user) redirect(returnTo ?? (user.role === "admin" ? "/admin" : "/dashboard"));
+  const locale = await getLocale();
+  const en = locale === "en";
   return (
     <main className="flex min-h-dvh items-center justify-center px-6">
       <div className="w-full max-w-sm">
-        <h1 className="text-2xl font-semibold tracking-tight">登录到控制台</h1>
-        <p className="mt-2 text-sm text-ink-2">使用管理员创建的账号，或注册邮箱联系管理员开通。</p>
-        <LoginForm returnTo={returnTo} />
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">{en ? "Sign in to Console" : "登录到控制台"}</h1>
+          <LangToggle locale={locale} />
+        </div>
+        <p className="mt-2 text-sm text-ink-2">
+          {en ? "Sign in with an admin-created account, or contact the administrator to request access." : "使用管理员创建的账号，或注册邮箱联系管理员开通。"}
+        </p>
+        <LoginForm returnTo={returnTo} locale={locale} />
         <p className="mt-6 text-xs text-ink-3">
-          <Link href="/" className="hover:text-ink-2">← 返回首页</Link>
+          <Link href="/" className="hover:text-ink-2">{en ? "← Back to Home" : "← 返回首页"}</Link>
         </p>
       </div>
     </main>

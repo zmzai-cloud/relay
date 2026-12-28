@@ -1,13 +1,15 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import type { Locale } from "@/lib/i18n";
 import { cnyMicrosLabel } from "@/providers/billing/currency";
 
-export function SpendChart({points}: {points: [string, number][]}) {
+export function SpendChart({points, locale = "zh"}: {points: [string, number][]; locale?: Locale}) {
+  const en = locale === "en";
   const [selected, setSelected] = useState(points.length - 1);
   const id = useId();
   const plot = useRef<HTMLDivElement>(null);
-  if (!points.length) return <p className="ws-empty">暂无消费记录</p>;
+  if (!points.length) return <p className="ws-empty">{en ? "No spend data yet" : "暂无消费记录"}</p>;
   const index = Math.min(Math.max(0, selected), points.length - 1);
   const [date,amount] = points[index];
   const max = Math.max(1, ...points.map(([,value]) => value));
@@ -20,7 +22,7 @@ export function SpendChart({points}: {points: [string, number][]}) {
 
   return (
     <figure className="relay-plot">
-      <figcaption aria-live="polite">{date} <strong>{cnyMicrosLabel(amount)}</strong><span>北京时间</span></figcaption>
+      <figcaption aria-live="polite">{date} <strong>{cnyMicrosLabel(amount)}</strong><span>{en ? "UTC+8" : "北京时间"}</span></figcaption>
       <div ref={plot} className="relay-plot-area">
         <svg viewBox="0 0 600 162" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
@@ -33,7 +35,7 @@ export function SpendChart({points}: {points: [string, number][]}) {
           <path d={`M${x} 3V155`} stroke="currentColor" strokeDasharray="3 4"/>
         </svg>
         <i style={{top:y/162*100+"%",left:x/6+"%"}}/>
-        {max > 1 && <span className="relay-peak">峰值 {cnyMicrosLabel(max)}</span>}
+        {max > 1 && <span className="relay-peak">{en ? `Peak ${cnyMicrosLabel(max)}` : `峰值 ${cnyMicrosLabel(max)}`}</span>}
         {points.map(([day,value],i) =>
           <button key={day} type="button" aria-label={day+" "+cnyMicrosLabel(value)}
             aria-pressed={i === index} tabIndex={i === index ? 0 : -1}

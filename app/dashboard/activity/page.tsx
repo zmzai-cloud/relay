@@ -6,6 +6,7 @@ import { Badge } from "@zmzai/theme";
 import { LedgerHead, ledgerNum, ledgerTh } from "@/components/ledger-ui";
 import { RelayShell } from "@/components/relay-shell";
 import { Pagination } from "@/components/pagination";
+import { getLocale } from "@/lib/i18n";
 import { getCurrentUser } from "@/providers/auth/session";
 import { loginUrl } from "@/config/site-origin";
 import { connectMongo } from "@/providers/database/mongodb/connection";
@@ -21,19 +22,14 @@ const statusVariant = (status: string): "success" | "danger" | "warning" | "outl
   if (status === "unsettled") return "warning";
   return "outline";
 };
-const statusLabel = (status: string): string => {
-  if (status === "completed") return "成功";
-  if (status === "failed") return "失败";
-  if (status === "unsettled") return "待结算";
+const statusLabel = (status: string, en: boolean): string => {
+  if (status === "completed") return en ? "Succeeded" : "成功";
+  if (status === "failed") return en ? "Failed" : "失败";
+  if (status === "unsettled") return en ? "Unsettled" : "待结算";
   return status;
 };
 
-const FILTERS: Array<{ key: string; label: string }> = [
-  { key: "", label: "全部" },
-  { key: "completed", label: "成功" },
-  { key: "failed", label: "失败" },
-  { key: "unsettled", label: "待结算" },
-];
+const FILTER_KEYS = ["", "completed", "failed", "unsettled"] as const;
 
 export default async function ActivityPage({
   searchParams,
@@ -43,9 +39,17 @@ export default async function ActivityPage({
   const sp = await searchParams;
   const user = await getCurrentUser();
   if (!user) redirect(loginUrl("/dashboard/activity"));
+  const locale = await getLocale();
+  const en = locale === "en";
+  const filters = [
+    { key: "", label: en ? "All" : "全部" },
+    { key: "completed", label: en ? "Succeeded" : "成功" },
+    { key: "failed", label: en ? "Failed" : "失败" },
+    { key: "unsettled", label: en ? "Unsettled" : "待结算" },
+  ];
   await connectMongo();
   const uid = new Types.ObjectId(user.id);
-  const status = FILTERS.some((f) => f.key === (sp.status ?? "")) ? sp.status : undefined;
+  const status = FILTER_KEYS.includes((sp.status ?? "") as (typeof FILTER_KEYS)[number]) ? sp.status : undefined;
   const page = Math.max(1, Number(sp.page) || 1);
   const PAGE_SIZE = 20;
   const skip = (page - 1) * PAGE_SIZE;
@@ -58,16 +62,20 @@ export default async function ActivityPage({
   const qs = status ? `&status=${status}` : "";
 
   return (
-    <RelayShell role="user" userName={user.name} isAdminUser={user.role === "admin"}>
-      <LedgerHead eyebrow="控制台" title="用量" description="调用记录与费用，按时间倒序分页展示。费用按实际使用渠道的单价结算。" />
+    <RelayShell role="user" userName={user.name} isAdminUser={user.role === "admin"} locale={locale}>
+      <LedgerHead
+        eyebrow={en ? "Console" : "控制台"}
+        title={en ? "Usage" : "用量"}
+        description={en ? "Call history and charges sorted newest first. Billed at the actual routed channel rate." : "调用记录与费用，按时间倒序分页展示。费用按实际使用渠道的单价结算。"}
+      />
 
-      <div className="mt-5 flex flex-wrap gap-1.5" role="group" aria-label="状态筛选">
-        {FILTERS.map((f) => {
+      <div className="mt-5 flex flex-wrap gap-1.5" role="group" aria-label={en ? "Status filter" : "状态筛选"}>
+        {filters.map((f) => {
           const active = (sp.status ?? "") === f.key;
           const href = f.key ? `/dashboard/activity?status=${f.key}` : "/dashboard/activity";
           return (
             <Link
-              key={f.label}
+              key={f.key || "all"}
               href={href}
               aria-current={active ? "true" : undefined}
               className={`rounded-full border px-3 py-1 text-[13px] transition-colors ${
@@ -84,24 +92,24 @@ export default async function ActivityPage({
         <table className="w-full min-w-[44rem] border-collapse text-sm">
           <thead>
             <tr>
-              <th className={ledgerTh}>时间</th>
-              <th className={ledgerTh}>模型</th>
-              <th className={ledgerTh}>状态</th>
-              <th className={`${ledgerTh} text-right`}>输入</th>
-              <th className={`${ledgerTh} text-right`}>缓存读</th>
-              <th className={`${ledgerTh} text-right`}>输出</th>
-              <th className={`${ledgerTh} text-right`}>费用</th>
+              <th className={ledgerTh}>{en ? "Time" : "时间"}</th>
+              <th className={ledgerTh}>{en ? "Model" : "模型"}</th>
+              <th className={ledgerTh}>{en ? "Status" : "状态"}</th>
+              <th className={`${ledgerTh} text-right`}>{en ? "Input" : "输入"}</th>
+              <th className={`${ledgerTh} text-right`}>{en ? "Cache Read" : "缓存读"}</th>
+              <th className={`${ledgerTh} text-right`}>{en ? "Output" : "输出"}</th>
+              <th className={`${ledgerTh} text-right`}>{en ? "Cost" : "费用"}</th>
             </tr>
           </thead>
           <tbody>
             {usages.map((u) => (
               <tr key={String(u._id)} className="border-b border-line last:border-b-0 transition-colors hover:bg-surface">
                 <td className="px-4 py-3 font-mono text-xs whitespace-nowrap text-ink-2">
-                  {new Date(u.createdAt).toLocaleString("zh-CN")}
+                  {new Date(u.createdAt).toLocaleString(en ? "en-US" : "zh-CN")}
                 </td>
                 <td className="px-4 py-3 font-mono text-xs font-medium">{u.model}</td>
                 <td className="px-4 py-3">
-                  <Badge variant={statusVariant(u.status)} size="sm">{statusLabel(u.status)}</Badge>
+                  <Badge variant={statusVariant(u.status)} size="sm">{statusLabel(u.status, en)}</Badge>
                   {u.lastError ? <p className="mt-1 text-[11px] leading-4 text-danger">{u.lastError}</p> : null}
                 </td>
                 <td className={`${ledgerNum} text-ink-2`}>{u.promptTokens.toLocaleString()}</td>
@@ -113,14 +121,18 @@ export default async function ActivityPage({
             {usages.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-sm text-ink-2">
-                  {status ? "该状态下暂无调用记录。" : <>还没有调用记录。创建 <Link href="/dashboard/keys" className="text-accent underline underline-offset-4">API Key</Link> 后即可开始调用。</>}
+                  {status
+                    ? (en ? "No calls match this status." : "该状态下暂无调用记录。")
+                    : en
+                      ? <>No API calls yet. Create an <Link href="/dashboard/keys" className="text-accent underline underline-offset-4">API Key</Link> to get started.</>
+                      : <>还没有调用记录。创建 <Link href="/dashboard/keys" className="text-accent underline underline-offset-4">API Key</Link> 后即可开始调用。</>}
                 </td>
               </tr>
             ) : null}
           </tbody>
         </table>
       </div>
-      <Pagination page={page} totalPages={totalPages} basePath="/dashboard/activity" query={qs} />
+      <Pagination page={page} totalPages={totalPages} basePath="/dashboard/activity" query={qs} locale={locale} />
     </RelayShell>
   );
 }

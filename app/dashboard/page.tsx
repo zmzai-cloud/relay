@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { Types } from "mongoose";
 
 import { Overview } from "./overview";
+import { getLocale } from "@/lib/i18n";
 import { getCurrentUser } from "@/providers/auth/session";
 import { loginUrl } from "@/config/site-origin";
 import { connectMongo } from "@/providers/database/mongodb/connection";
@@ -56,7 +57,8 @@ export default async function DashboardPage({ searchParams }: {
   const uid = new Types.ObjectId(user.id);
   await connectMongo();
   await ensureWelcomeCredit(user.id);
-  const [account, usage, spend, channels, keys] = await Promise.all([
+  const [locale, account, usage, spend, channels, keys] = await Promise.all([
+    getLocale(),
     BalanceAccountModel.findOne({ userId: uid }).lean(),
     UsageModel.find({ userId: uid }).sort({ createdAt: -1 }).limit(8).lean(),
     spendByDay(uid, days),
@@ -66,6 +68,7 @@ export default async function DashboardPage({ searchParams }: {
   const models = [...new Set(channels.flatMap(c => c.models.filter(m => m.available).map(m => m.model)))];
   const available = Math.max(0, (account?.balanceMicros ?? 0) - (account?.reservedMicros ?? 0));
   return <Overview
+    locale={locale}
     userName={user.name} admin={user.role === "admin"} days={days} requested={requested}
     keyId={typeof params.keyId === "string" ? params.keyId : undefined}
     available={available} reserved={account?.reservedMicros ?? 0}

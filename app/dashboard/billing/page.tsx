@@ -3,6 +3,7 @@ import { LedgerHead } from "@/components/ledger-ui";
 
 import { BillingPanel } from "@/components/billing-panel";
 import { RelayShell } from "@/components/relay-shell";
+import { getLocale } from "@/lib/i18n";
 import { getCurrentUser } from "@/providers/auth/session";
 import { connectMongo } from "@/providers/database/mongodb/connection";
 import { BalanceAccountModel } from "@/providers/database/mongodb/models/balance";
@@ -27,20 +28,22 @@ export default async function BillingPage({ searchParams }: {
     redirect(loginUrl(target));
   }
   const paymentProvider = getServerEnv().PAYMENT_PROVIDER;
+  const locale = await getLocale();
+  const en = locale === "en";
   await connectMongo();
   await ensureWelcomeCredit(user.id);
   const account = await BalanceAccountModel.findOne({ userId: user.id }).lean();
   const products = getWalletProducts();
   const availableMicros = Math.max(0, (account?.balanceMicros ?? 0) - (account?.reservedMicros ?? 0));
   return (
-    <RelayShell role="user" userName={user.name} isAdminUser={user.role === "admin"}>
-      <LedgerHead eyebrow="控制台" title="余额充值" />
+    <RelayShell role="user" userName={user.name} isAdminUser={user.role === "admin"} locale={locale}>
+      <LedgerHead eyebrow={en ? "Console" : "控制台"} title={en ? "Credits & Top-up" : "余额充值"} />
       <div className="ws-panel ws-between mb-5">
-        <div><small>可用余额</small><strong className="text-2xl">{cnyMicrosLabel(availableMicros)}</strong></div>
-        {!!account?.reservedMicros && <small>已预留 {cnyMicrosLabel(account.reservedMicros)}</small>}
+        <div><small>{en ? "Available balance" : "可用余额"}</small><strong className="text-2xl">{cnyMicrosLabel(availableMicros)}</strong></div>
+        {!!account?.reservedMicros && <small>{en ? `Reserved ${cnyMicrosLabel(account.reservedMicros)}` : `已预留 ${cnyMicrosLabel(account.reservedMicros)}`}</small>}
       </div>
       <div>
-        <BillingPanel products={products} paymentProvider={paymentProvider} returnOrderNo={returnOrderNo} cancelled={cancelled === "1"} />
+        <BillingPanel products={products} paymentProvider={paymentProvider} returnOrderNo={returnOrderNo} cancelled={cancelled === "1"} locale={locale} />
       </div>
     </RelayShell>
   );

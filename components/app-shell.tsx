@@ -5,17 +5,21 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { CommandPalette, Icon, type AppPaletteItem } from "@zmzai/theme";
 import { apiUrl } from "@/config/site-origin";
+import type { Locale } from "@/lib/i18n";
+import { LangToggle } from "./lang-toggle";
 import { LogoutButton } from "./logout-button";
 import { RelayMark } from "./relay-mark";
-import { activeGroup, workspaceGroups } from "./workspace-nav";
+import { activeGroup, getWorkspaceGroups } from "./workspace-nav";
 
-export function AppShell({ user, isAdminUser = false, children }: {
-  user: { name: string }; isAdminUser?: boolean; children: ReactNode;
+export function AppShell({ user, isAdminUser = false, locale = "zh", children }: {
+  user: { name: string }; isAdminUser?: boolean; locale?: Locale; children: ReactNode;
 }) {
   const path = usePathname();
   const router = useRouter();
+  const en = locale === "en";
+  const allGroups = getWorkspaceGroups(locale);
   const admin = isAdminUser && (path === "/admin" || path.startsWith("/admin/"));
-  const groups = admin ? workspaceGroups.admin : workspaceGroups.personal;
+  const groups = admin ? allGroups.admin : allGroups.personal;
   const current = activeGroup(groups, path);
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<string[]>([]);
@@ -45,46 +49,47 @@ export function AppShell({ user, isAdminUser = false, children }: {
     return () => clearTimeout(timer);
   }, [feedback]);
 
-  const pages = [...workspaceGroups.personal, ...(isAdminUser ? workspaceGroups.admin : [])];
+  const pages = [...allGroups.personal, ...(isAdminUser ? allGroups.admin : [])];
   const items: AppPaletteItem[] = [
     ...pages.flatMap(g => g.items.map(item => ({
-      label: item.label, hint: g.label, group: "页面", icon: g.icon, keywords: item.keywords,
+      label: item.label, hint: g.label, group: en ? "Pages" : "页面", icon: g.icon, keywords: item.keywords,
       run: () => router.push(item.href),
     }))),
-    { label: "接入文档", group: "帮助", icon: "book", run: () => router.push("/docs") },
-    { label: "复制 API Base URL", group: "操作", icon: "copy", run: async () => {
-      try { await navigator.clipboard.writeText(apiUrl("/v1")); setFeedback("接入地址已复制"); }
+    { label: en ? "API Docs" : "接入文档", group: en ? "Help" : "帮助", icon: "book", run: () => router.push("/docs") },
+    { label: en ? "Copy API Base URL" : "复制 API Base URL", group: en ? "Actions" : "操作", icon: "copy", run: async () => {
+      try { await navigator.clipboard.writeText(apiUrl("/v1")); setFeedback(en ? "Base URL copied" : "接入地址已复制"); }
       catch { setFeedback(apiUrl("/v1")); }
     } },
-    ...models.map(name => ({ label: name, group: "模型", run: () => router.push("/models/" + encodeURIComponent(name)) })),
+    ...models.map(name => ({ label: name, group: en ? "Models" : "模型", run: () => router.push("/models/" + encodeURIComponent(name)) })),
   ];
 
   return (
     <div className="workspace">
       <aside className="ws-rail">
         <div className="ws-brand"><RelayMark /></div>
-        {isAdminUser && <nav aria-label="工作空间" className="ws-switch">
-          <Link aria-current={!admin ? "true" : undefined} href="/dashboard">个人</Link>
-          <Link aria-current={admin ? "true" : undefined} href="/admin">管理</Link>
+        {isAdminUser && <nav aria-label={en ? "Workspace" : "工作空间"} className="ws-switch">
+          <Link aria-current={!admin ? "true" : undefined} href="/dashboard">{en ? "Personal" : "个人"}</Link>
+          <Link aria-current={admin ? "true" : undefined} href="/admin">{en ? "Admin" : "管理"}</Link>
         </nav>}
-        <nav aria-label="主导航" className="ws-main-nav">
+        <nav aria-label={en ? "Main navigation" : "主导航"} className="ws-main-nav">
           {groups.map(group => <Link key={group.label} href={group.items[0].href} aria-current={group === current ? "page" : undefined}>
             <Icon name={group.icon} size={19} />{group.label}
           </Link>)}
         </nav>
-        <Link href="/docs" className="ws-docs"><Icon name="book" size={18}/> 接入文档</Link>
+        <Link href="/docs" className="ws-docs"><Icon name="book" size={18}/> {en ? "API Docs" : "接入文档"}</Link>
         <div className="ws-profile">
           <span className="ws-avatar">{user.name.slice(0,1)}</span>
-          <span className="truncate">{user.name}</span><LogoutButton />
+          <span className="truncate">{user.name}</span><LogoutButton locale={locale} />
         </div>
       </aside>
       <main className="ws-content">
         <div className="ws-tools">
-          <button type="button" className="ws-search" onClick={() => setOpen(true)} aria-label="搜索页面和操作">
-            <Icon name="search" size={16}/><span>搜索操作</span><kbd>⌘ K</kbd>
+          <button type="button" className="ws-search" onClick={() => setOpen(true)} aria-label={en ? "Search pages and actions" : "搜索页面和操作"}>
+            <Icon name="search" size={16}/><span>{en ? "Search" : "搜索操作"}</span><kbd>⌘ K</kbd>
           </button>
-          <Link href="/docs" aria-label="接入文档"><Icon name="book" size={18}/></Link>
-          <div className="ws-exit"><LogoutButton compact /></div>
+          <LangToggle locale={locale} />
+          <Link href="/docs" aria-label={en ? "API Docs" : "接入文档"}><Icon name="book" size={18}/></Link>
+          <div className="ws-exit"><LogoutButton compact locale={locale} /></div>
         </div>
         {current && current.items.length > 1 && <nav className="ws-tabs" aria-label={current.label}>
           {current.items.map(item => <Link key={item.href} href={item.href} aria-current={item.href === path ? "page" : undefined}>{item.label}</Link>)}
