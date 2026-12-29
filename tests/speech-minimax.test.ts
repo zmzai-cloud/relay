@@ -68,6 +68,57 @@ describe("MiniMax 语音接入", () => {
     });
   });
 
+  const tts = {
+    model: "speech-2.8-hd", text: "模拟", voice: "male-qn-qingse", format: "wav", speed: 1, volume: 1, sampleRate: 32000,
+  } as const;
+  const connectTimeout = () => new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+
+  it("只有在建连超时且未发出口播时重新连接，共用超时预算，不跟随重定向", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(connectTimeout())
+      .mockResolvedValueOnce(Response.json({ data: { audio: "494433" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(minimaxTextToSpeech(tts)).resolves.toMatchObject({ audio: Buffer.from("494433", "hex") });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const first = fetchMock.mock.calls[0][1]!;
+    expect(first.redirect).toBe("error");
+    expect(first.signal).toBeTruthy();
+    expect(fetchMock.mock.calls[1][1]?.signal).toBe(first.signal);
+    expect(fetchMock.mock.calls[1][1]?.body).toBe(first.body);
+  });
+
+  it("连续建连失败最多尝试三次，调用方取消立即停止", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(connectTimeout());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(minimaxTextToSpeech(tts)).rejects.toMatchObject({ code: "SPEECH_UPSTREAM_CONNECT_TIMEOUT" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const controller = new AbortController();
+    fetchMock.mockClear().mockImplementationOnce(async () => {
+      controller.abort();
+      throw connectTimeout();
+    });
+    await expect(minimaxTextToSpeech(tts, controller.signal)).rejects.toBeInstanceOf(SpeechUpstreamError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("已发送或计费情况不明时不自动重试", async () => {
+    for (const error of [
+      new TypeError("fetch failed", { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } }),
+      new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }),
+      new DOMException("timeout", "TimeoutError"),
+      new Response(null, { status: 503 }),
+      Response.json({ base_resp: { status_code: 1008 } }),
+    ]) {
+      const fetchMock = vi.fn<typeof fetch>(async () => {
+        if (error instanceof Response) return error;
+        throw error;
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(minimaxTextToSpeech(tts)).rejects.toBeInstanceOf(SpeechUpstreamError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("把 MiniMax 业务错误码映射为 SpeechUpstreamError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       base_resp: { status_code: 1004, status_msg: "invalid api key" },

@@ -142,10 +142,28 @@ export interface TtsResult {
   characters: number;
 }
 
+// 只重试 Undici 明确报告的建连超时。禁用重定向，确保没有把已发送的
+// POST 当成下一跳的建连失败重放。响应超时、断流和 HTTP 错误都可能已计费。
+async function fetchSpeech(url: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, { ...init, redirect: "error" });
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : null;
+      if (cause && typeof cause === "object" && "code" in cause && cause.code === "UND_ERR_CONNECT_TIMEOUT") {
+        if (attempt < 3 && !init.signal?.aborted) continue;
+        throw new SpeechUpstreamError(502, "SPEECH_UPSTREAM_CONNECT_TIMEOUT", "连接 MiniMax 超时，未发送本句口播");
+      }
+      const timedOut = error instanceof Error && error.name === "TimeoutError";
+      throw new SpeechUpstreamError(502, "SPEECH_UPSTREAM_UNAVAILABLE", timedOut ? "MiniMax 合成超时" : "无法连接 MiniMax");
+    }
+  }
+}
+
 /** 调用 MiniMax /v1/t2a_v2，把 hex 音频解码为 Buffer。 */
 export async function minimaxTextToSpeech(options: TtsOptions, signal?: AbortSignal): Promise<TtsResult> {
   const { apiKey, baseUrl } = minimaxRequestContext();
-  const response = await fetch(`${baseUrl}/v1/t2a_v2`, {
+  const response = await fetchSpeech(`${baseUrl}/v1/t2a_v2`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -167,8 +185,6 @@ export async function minimaxTextToSpeech(options: TtsOptions, signal?: AbortSig
       },
     }),
     signal: timeoutSignal(signal, 90_000),
-  }).catch((error: unknown) => {
-    throw new SpeechUpstreamError(502, "SPEECH_UPSTREAM_UNAVAILABLE", error instanceof Error && error.name === "TimeoutError" ? "MiniMax 合成超时" : "无法连接 MiniMax");
   });
 
   if (!response.ok) throw await requestFailure(response);
