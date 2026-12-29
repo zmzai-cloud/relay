@@ -35,7 +35,6 @@ describe("PaymentProvider 分发", () => {
   it("默认 manual", async () => {
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("APP_URL", "http://localhost:3002");
-    vi.stubEnv("MONGODB_URI", "mongodb://127.0.0.1:27017/test");
     vi.stubEnv("AUTH_SECRET", "unit-test-secret-0123456789abcdef0123456789");
     const { getPaymentProvider } = await import("@/providers/billing/payment");
     expect(getPaymentProvider().id).toBe("manual");

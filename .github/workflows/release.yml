@@ -13,13 +13,19 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  regression:
+    uses: ./.github/workflows/regression.yml
+
   image:
+    needs: regression
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
 
       - uses: docker/setup-qemu-action@v3
 

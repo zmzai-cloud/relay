@@ -31,4 +31,4 @@ Code 登录时通过带 X-ZMZAI-Code-Tools 头的 /api/v1/models 发现工具。
 
 ## 验证
 
-在本地单独启动 MongoDB 副本集，设置 MCP_TEST_MONGO_PORT 为端口后运行 pnpm test。测试创建并清理独立随机数据库，使用模拟智谱响应。Code 仓库运行 WEB_SMOKE=1 npm test 验证真实工作台注册和工具回传。
+确认 `mongod` 在 PATH 中后运行 `pnpm test --maxWorkers=1 tests/mcp-billing.test.ts`。测试自动启动和清理临时副本集，使用模拟智谱响应，不接受外部数据库端口。Code 仓库运行 WEB_SMOKE=1 npm test 验证真实工作台注册和工具回传。

@@ -4,6 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ChannelAdminPanel } from "@/app/admin/channels/channel-admin-panel";
 import { OnboardingWizard } from "@/app/admin/models/onboarding-wizard";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+  configurable: true,
+  value(this: HTMLDialogElement) { this.open = true; },
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -53,7 +59,7 @@ it("uses the selected provider for discovery and drops obsolete suggestions with
     return Response.json({ drafts: [] });
   });
   render(<OnboardingWizard channels={[{ id: "old", name: "旧渠道", executeMultiplier: 1 }]} existingModels={[]} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+  fireEvent.click(screen.getByRole("button", { name: "接入模型" }));
   expect(screen.queryByLabelText("渠道预设")).toBeNull();
   fireEvent.change(screen.getByLabelText("选择渠道"), { target: { value: "new" } });
   choosePreset("OpenAI");
@@ -84,7 +90,7 @@ it("prompts for a new key before discovering or saving with a different provider
     return Response.json(url.endsWith("old-draft") ? { draft: saved } : { drafts: [saved] });
   });
   render(<OnboardingWizard channels={[]} existingModels={[]} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+  fireEvent.click(screen.getByRole("button", { name: "接入模型" }));
   fireEvent.change(await screen.findByLabelText("恢复草稿"), { target: { value: "old-draft" } });
   await screen.findByText("已载入草稿");
   choosePreset("Kimi");

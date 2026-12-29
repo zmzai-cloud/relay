@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const BASE = {
   NODE_ENV: "test" as const,
   APP_URL: "http://localhost:3002",
-  MONGODB_URI: "mongodb://127.0.0.1:27017/test",
   AUTH_SECRET: "unit-test-secret-0123456789abcdef0123456789",
 };
 

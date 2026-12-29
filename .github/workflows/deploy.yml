@@ -8,18 +8,22 @@ name: deploy
     branches: [main]
   workflow_dispatch: {}
 
-env:
-  APP_NAME: relay
-  # HK_HOST 走 secret（开源公开：IP 不进代码库）
-  HK_HOST: ${{ secrets.HK_HOST }}
-  HK_USER: root
-
 jobs:
+  regression:
+    uses: ./.github/workflows/regression.yml
+
   deploy:
+    needs: regression
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      APP_NAME: relay
+      HK_HOST: ${{ secrets.HK_HOST }}
+      HK_USER: root
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
 
       # corepack 本地跑 install 会自动写回 package.json packageManager 字段，
       # 与 action-setup 固定 version 冲突（Multiple versions of pnpm）。

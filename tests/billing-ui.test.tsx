@@ -74,8 +74,11 @@ describe("充值与订单", () => {
     expect(router.refresh).not.toHaveBeenCalled();
     status = "completed";
     fireEvent.click(screen.getByRole("button", { name: "刷新订单" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("已到账"));
-    expect(router.refresh).toHaveBeenCalledTimes(1);
+    // 到账文案先渲染，余额刷新由随后执行的 useEffect 触发。
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("已到账");
+      expect(router.refresh).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("checks the account's returned order until its payment clears, then stops", async () => {
@@ -133,7 +136,7 @@ describe("充值与订单", () => {
     await screen.findByText("待支付确认");
     fireEvent.click(screen.getByRole("button", { name: "刷新订单" }));
     await screen.findByText("已到账");
-    expect(router.refresh).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
   });
 
   it("releases the submit button after network errors without showing a claim code", async () => {

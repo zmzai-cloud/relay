@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto";
 import { it, expect, vi, beforeAll, afterAll, describe } from "vitest";
 import mongoose from "mongoose";
 import { defaults, policySchema, args } from "@/providers/mcp/catalog";
-import { McpSettings } from "@/providers/mcp/settings";
+import { useMongoReplica } from "./mongo-replica";
 import { UsageModel } from "@/providers/database/mongodb/models/usage";
 import {
   BalanceLedgerModel,
   BalanceAccountModel,
 } from "@/providers/database/mongodb/models/balance";
 import { BalanceReservationModel } from "@/providers/database/mongodb/models/reservation";
-import { RateLimitBucketModel } from "@/providers/database/mongodb/models/rate-limit";
 import { AdminAuditModel } from "@/providers/database/mongodb/models/admin-audit";
 import { GET, POST } from "@/app/api/v1/mcp/route";
 import { POST as update } from "@/app/api/admin/mcp/route";
@@ -51,34 +50,14 @@ it("no paid tools by default, reject unpriced tools, private paths and arbitrary
   ).toBe(false);
 });
 
-const port = process.env.MCP_TEST_MONGO_PORT;
-describe.skipIf(!port)("isolated replica set", () => {
+describe("isolated replica set", () => {
+  useMongoReplica();
   const userId = new mongoose.Types.ObjectId().toString();
-  beforeAll(async () => {
-    if (!/^\d{4,5}$/.test(port!)) throw Error("local test port required");
+  beforeAll(() => {
     vi.stubEnv("GLM_MCP_API_KEY", "");
     vi.stubEnv("BIGMODEL_API_KEY", "test-only");
-    await mongoose.connect(
-      "mongodb://127.0.0.1:" +
-        port +
-        "/mcp_test_" +
-        userId +
-        "?directConnection=true",
-    );
-    await Promise.all([
-      UsageModel.init(),
-      BalanceLedgerModel.init(),
-      BalanceAccountModel.init(),
-      BalanceReservationModel.init(),
-      RateLimitBucketModel.init(),
-      McpSettings.init(),
-      AdminAuditModel.init(),
-    ]);
   });
-  afterAll(async () => {
-    if (mongoose.connection.name === "mcp_test_" + userId)
-      await mongoose.connection.dropDatabase();
-    await mongoose.disconnect();
+  afterAll(() => {
     vi.unstubAllEnvs();
   });
   const request = (body: unknown) =>

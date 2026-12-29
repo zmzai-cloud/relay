@@ -144,12 +144,15 @@ curl http://localhost:3000/v1/chat/completions \
 ```bash
 corepack pnpm install
 corepack pnpm dev        # 本地开发（需 MONGODB_URI/AUTH_SECRET）
-corepack pnpm test       # vitest（需要 Node ≥ 26 与本地 mongod）
+corepack pnpm test --maxWorkers=1  # 发布前全量回归（Node 26，PATH 中需有 mongod）
 corepack pnpm typecheck
 ```
 
-CI（`.github/workflows/docker.yml`）每次 push 会做完整的容器级验证：
-构建镜像 → 副本集 Mongo → 首启安装 → 登录 → 门控断言。
+需要事务的测试各自启动临时单节点副本集，使用独立目录和随机回环端口，核对进程 PID 后再初始化。Vitest 不读取 `.env*`，也不使用外部 `MONGODB_URI`。无需启动数据库服务。
+
+部署和 GHCR 镜像发布各自调用一次[回归工作流](.github/workflows/regression.yml)，测试与上传使用同一提交 SHA。每条流程只在自己的回归通过后才上传。一条流程的回归失败或取消，只会阻止该流程上传，不影响另一条流程。
+
+[Docker 冒烟检查](.github/workflows/docker.yml) 仍独立验证镜像构建、副本集、首启安装、登录和内部接口门控。
 
 ## Roadmap
 
